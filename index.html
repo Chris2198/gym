@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<title>Γυμναστική και διατροφή</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Sofia+Sans:wght@400;600;700&display=swap">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Γυμναστική">
+<meta name="theme-color" content="#414d22">
+<link rel="stylesheet" href="figures.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav class="tabs" aria-label="Μέρη της εφαρμογής">
+  <a href="#programma" data-tab="programma"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20M5 7v10M8 5v14M16 5v14M19 7v10"/></svg>Πρόγραμμα</a>
+  <a href="#metriseis" data-tab="metriseis"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M4 15l5-5 4 3 7-8"/></svg>Μετρήσεις</a>
+  <a href="#diatrofi" data-tab="diatrofi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v7a2.5 2.5 0 0 1-5 0V3M4.5 12.5V21M17 21v-7M17 14c-3 0-4-3-4-6s1.5-5 4-5 4 2 4 5-1 6-4 6"/></svg>Διατροφή</a>
+</nav>
+<p id="offline" class="offline" hidden></p>
+<main id="programma" class="view"></main>
+<main id="metriseis" class="view" hidden></main>
+<main id="diatrofi" class="view" hidden></main>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheet-in"></div></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script src="store.js"></script>
+<script src="figures.js"></script>
+<script src="data/exercises.js"></script>
+<script src="data/shop.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
