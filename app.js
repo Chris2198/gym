@@ -110,7 +110,7 @@ function renderTrain() {
   ${training().last && isDate(training().last.date) ? `<p class="small">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === training().last.day)?.name)}, ${dmyy(training().last.date)}.</p>` : ''}</section>
 <section class="wrap cols"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
   <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="text" data-ex="walk">Πώς γίνεται το γρήγορο περπάτημα</button></div>
-  <div><h2>Κανόνες</h2><ul class="rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, +2,5 kg ή το επόμενο βήμα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς. ${link('μελέτη σε πάγκο', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12801646/')}</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul><p class="small">Οι κανόνες για τη μέση και το όριο είναι δική μου προφύλαξη.</p></div></section>
+  <div><h2>Κανόνες</h2><ul class="rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, +2,5 kg ή το επόμενο βήμα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς. ${link('μελέτη σε πάγκο', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12801646/')}: μικρή, δεν βρήκε διαφορά στην πίεση, αλλά οι ερευνητές προτείνουν την εκπνοή.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul><p class="small">Οι κανόνες για τη μέση και το όριο είναι δική μου προφύλαξη.</p></div></section>
 <section class="tint"><div class="wrap"><h2>Το πρωί στη δουλειά</h2><div class="seg" role="group" aria-label="Εκδοχή">${Object.entries(MORNING).map(([k, v]) => `<button type="button" data-morning="${k}" aria-pressed="${k === morning}">${esc(v.name)}</button>`).join('')}</div>
   <p>${esc(m.rounds)}. 3 πρωινά την εβδομάδα τις πρώτες 2 εβδομάδες, μετά 4 με 5. Όταν γίνει εύκολο, κράτημα 8″ και μετά τρίτος γύρος.</p>
   <ul class="tiles">${m.list.map(([ex, t]) => `<li><button type="button" class="tile" data-ex="${ex}">${still(ex, .9)}<b>${esc(EX[ex].name)}</b><span>${esc(t)}</span></button></li>`).join('')}</ul></div></section>
@@ -229,6 +229,7 @@ async function saveRec(f) {
 }
 
 // ---------- Tab 3: food ----------
+const eggs = v => { const q = Math.max(.5, Math.round(v * 2) / 2); return q === .5 ? 'μισό αυγό' : q === 1 ? '1 αυγό' : nf(q, 1) + ' αυγά'; };
 const PEOPLE = 2, START = '2026-12-28'; // Monday of week 1
 const GOAL = { kcal: 2470, pmin: 130, pmax: 176, sat: 7, fib: 30 };
 let F = null, R = {}, day = null, foodView = 'menu', kind = 'batch', find = '', shopSel = null;
@@ -325,7 +326,7 @@ function recipeSheet(id, key) {
   const r = R[id], p = key && pots()[key], n = p ? portions(p) : r.portions, k = n / r.portions;
   return `<h2 id="sheetTitle">${esc(r.name)}</h2><p class="sub">${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'} · ${n} μερίδες${p ? ' για το μενού' : ''}</p>
 <dl class="nut"><div><dt>Θερμίδες</dt><dd>${nf(r.n.kcal)}</dd></div><div><dt>Πρωτεΐνη</dt><dd>${nf(r.n.p)} γρ.</dd></div><div><dt>Κορεσμένα</dt><dd>${nf(r.n.sat, 1)} γρ.</dd></div><div><dt>Ίνες</dt><dd>${nf(r.n.fib)} γρ.</dd></div></dl><p class="small">Ανά μερίδα.</p>
-<h3>Υλικά για ${n} μερίδες</h3><ul class="ing">${r.ingredients.map(i => `<li><span>${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${nf(i.g * k / 50)} ${i.g * k === 50 ? 'αυγό' : 'αυγά'})` : ''}</span><b>${g(i.g * k)}</b></li>`).join('')}</ul>
+<h3>Υλικά για ${n} μερίδες</h3><ul class="ing">${r.ingredients.map(i => `<li><span>${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${eggs(i.g * k / 50)})` : ''}</span><b>${g(i.g * k)}</b></li>`).join('')}</ul>
 ${k !== 1 ? `<p class="small">Τα υλικά είναι για ${n} μερίδες. Όσα νούμερα γράφουν τα βήματα (νερό, αυγά, βάζα, τάπερ) είναι για ${r.portions} μερίδες: βάλε αναλογικά.</p>` : ''}
 <h3>Εκτέλεση</h3><ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
 <p><b>Για αλλαγή:</b> ${esc(r.tip)}</p><p><b>Γιατί είναι εδώ:</b> ${esc(r.why)}</p>
@@ -399,7 +400,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'logForm') saveLog(e.target); if (e.target.id === 'recForm') saveRec(e.target); });
 document.addEventListener('change', async e => {
-  if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { toast(`Μπήκαν ${await phone.restore(f)} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
+  if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
   const v = e.target.dataset?.shop; if (!v) return;
   const [date, id] = v.split(':'), key = 'shop-' + date, done = { ...(S.state[key]?.done || {}) }; e.target.checked ? done[id] = true : delete done[id];
   const old = S.state[key]; S.state[key] = { id: key, done }; // two quick taps must not overwrite each other
