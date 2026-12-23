@@ -3,6 +3,7 @@
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = (v, d = 0) => Number(v).toLocaleString('el-GR', { maximumFractionDigits: d });
+const fix = (v, d) => Number(v).toLocaleString('el-GR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const signed = (v, d = 1) => { const r = Math.round(v * 10 ** d) / 10 ** d; return (r > 0 ? '+' : r < 0 ? '−' : '') + nf(Math.abs(r), d); };
 const parse = s => { const t = String(s).trim().replace(',', '.'); return t === '' ? null : /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -18,10 +19,16 @@ const WD = ['Δευτέρα', 'Τρίτη', 'Τετάρτη', 'Πέμπτη', '�
 const WDacc = ['τη Δευτέρα', 'την Τρίτη', 'την Τετάρτη', 'την Πέμπτη', 'την Παρασκευή', 'το Σάββατο', 'την Κυριακή'];
 const link = (t, u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const span = n => n < 14 ? `${n} ${n === 1 ? 'μέρα' : 'μέρες'}` : `${Math.round(n / 7)} εβδομάδες`;
+const TICK = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>', GO = '<svg class="ic go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+const seg = (name, now, list, label, on = ' on') => `<div class="seg${on}" role="group" aria-label="${label}">${list.map(([k, v]) => `<button type="button" data-${name}="${k}" aria-pressed="${k === now}">${esc(v)}</button>`).join('')}</div>`;
+const stepper = (id, label, v, mode = 'decimal') => `<div class="num"><label for="${id}">${label}</label><div><button type="button" data-bump="${id}:-1" aria-label="${label}: λιγότερα">−</button><input id="${id}" inputmode="${mode}" autocomplete="off" placeholder="–" value="${esc(v)}"><button type="button" data-bump="${id}:1" aria-label="${label}: περισσότερα">+</button></div></div>`;
 
+const front = () => sheet.open ? sheet : document.body; // an open sheet covers the page, so messages and clocks move into it
 let toastTimer;
 function toast(text, undo) {
-  const t = $('#toast'); t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button">Αναίρεση</button>' : ''}`; t.hidden = false;
+  const t = $('#toast'); front().append(t); t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button">Αναίρεση</button>' : ''}`; t.hidden = false;
   if (undo) $('button', t).onclick = () => { t.hidden = true; undo(); };
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, undo ? 8000 : 3500);
 }
@@ -30,6 +37,7 @@ function toast(text, undo) {
 const S = { ready: false, logs: [], measures: [], labs: [], state: {} };
 let col = null;
 const offline = t => { const o = $('#offline'); o.textContent = t; o.hidden = !t; };
+const byDate = v => v.filter(m => isDate(m.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 async function connect() {
   const slow = setTimeout(() => offline('Τα αποθηκευμένα στοιχεία αργούν να έρθουν. Μπορείς να διαβάζεις κανονικά.'), 10000);
   const db = await window.claude?.use?.('db'), user = await window.claude?.use?.('user'), id = await user?.id?.();
@@ -44,17 +52,28 @@ async function connect() {
       renderAll();
     }, () => { clearTimeout(slow); offline('Χάθηκε η σύνδεση με τα αποθηκευμένα στοιχεία. Κλείσε και άνοιξε ξανά τη σελίδα.'); S.ready = false; });
   };
-  sub('logs', col('logs').where('date', '>=', addDays(today(), -400)).orderBy('date', 'desc').limit(1000), v => S.logs = v);
-  const byDate = v => v.filter(m => isDate(m.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  sub('measures', col('measures'), v => S.measures = byDate(v));
-  sub('labs', col('labs'), v => S.labs = byDate(v));
-  sub('state', col('state'), v => S.state = Object.fromEntries(v.map(d => [d.id, d])));
+  const mine = (name, docs) => docs.filter(d => !busy[name + '/' + d.id]).concat((name === 'state' ? Object.values(S.state) : S[name]).filter(d => busy[name + '/' + d.id]));
+  sub('logs', col('logs').where('date', '>=', addDays(today(), -400)).orderBy('date', 'desc').limit(1000), v => S.logs = mine('logs', v));
+  sub('measures', col('measures'), v => S.measures = byDate(mine('measures', v)));
+  sub('labs', col('labs'), v => S.labs = byDate(mine('labs', v)));
+  sub('state', col('state'), v => S.state = Object.fromEntries(mine('state', v).map(d => [d.id, d])));
+}
+// The screen changes at once and the database follows: two quick taps must not overwrite each other.
+// busy: writes on their way. A snapshot taken before them must not bring the old value back
+const busy = {};
+function local(name, id, data) {
+  const old = name === 'state' ? S.state[id] : S[name].find(q => q.id === id);
+  if (name === 'state') data ? S.state[id] = { ...data, id } : delete S.state[id];
+  else { const rest = S[name].filter(q => q.id !== id).concat(data ? { ...data, id } : []); S[name] = name === 'logs' ? rest : byDate(rest); }
+  return old;
 }
 async function save(name, id, data) {
   if (!col || !S.ready) { toast('Δεν αποθηκεύτηκε: δεν υπάρχει σύνδεση ακόμη.'); return false; }
-  const { id: _, ...body } = data || {};
+  const { id: _, ...body } = data || {}, old = local(name, id, data && body), k = name + '/' + id;
+  busy[k] = (busy[k] || 0) + 1;
   try { data ? await col(name).doc(id).set(body) : await col(name).doc(id).delete(); return true; }
-  catch (e) { toast(e?.code === 'quota_exceeded' ? 'Δεν αποθηκεύτηκε: γέμισε ο χώρος.' : 'Δεν αποθηκεύτηκε. Δοκίμασε ξανά.'); return false; }
+  catch (e) { local(name, id, old); renderAll(); toast(e?.code === 'quota_exceeded' ? 'Δεν αποθηκεύτηκε: γέμισε ο χώρος.' : 'Δεν αποθηκεύτηκε. Δοκίμασε ξανά.'); return false; }
+  finally { busy[k]--; }
 }
 
 // ---------- Moving figures ----------
@@ -73,145 +92,299 @@ function frame(now) {
 }
 if (!calm) requestAnimationFrame(frame);
 
+// ---------- Timers: the rest between sets and the pots on the stove ----------
+let rest = null, ticking = null, audio = null, lock = null; const rung = new Set();
+const bell = () => { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { /* no sound on this device */ } }; // a phone allows sound only after a tap
+function ring() {
+  if (!audio) return;
+  for (const k of [0, .3, .6]) { const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + k; o.frequency.value = 880; v.gain.setValueAtTime(.4, t); v.gain.exponentialRampToValueAtTime(.001, t + .24); o.connect(v).connect(audio.destination); o.start(t); o.stop(t + .25); }
+}
+// The screen stays on while a rest runs or a recipe is open: a phone that locks cannot ring
+function stayOn() {
+  const want = !!rest || open?.[0] === 'cook';
+  if (want && !document.hidden && !lock) { const mine = lock = navigator.wakeLock?.request('screen').then(l => { l.addEventListener('release', gone); return l; }, () => gone()), gone = () => { if (lock === mine) lock = null; }; }
+  else if (!want && lock) { lock.then(l => l?.release()); lock = null; }
+}
+// A phone keeps the page open for days: on another day it shows that day, and a tap made for the old screen does not count
+let opened = today();
+function newDay() { if (opened === today()) return false; opened = today(); pickedDay = day = shopSel = null; calmExercise(); renderAll(); return true; }
+document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); } });
+const stove = () => cook()?.timers || [];
+function tick() {
+  const now = Date.now();
+  if (rest && now > rest.end + 45000) endRest();
+  for (const end of [rest?.end, ...stove().map(t => t.end)]) if (end <= now && !rung.has(end)) { rung.add(end); ring(); }
+  for (const el of $$('[data-end]')) { const s = Math.ceil((el.dataset.end - now) / 1000), t = s > 0 ? clock(s) : el.dataset.done; if (el.textContent !== t) el.textContent = t; el.parentElement.classList.toggle('over', s <= 0); }
+  if (!rest && !stove().length) { clearInterval(ticking); ticking = null; } else ticking ||= setInterval(tick, 200);
+}
+function startRest(ex) { bell(); rest = { end: Date.now() + (EX[ex].big ? 120 : 60) * 1000, ex, day: curDay() }; bar(); }
+function endRest() { rest = null; bar(); }
+function bar() { // at the foot of the open sheet, or above the tabs
+  const box = $('#timer'), c = cook(), t = c?.timers.reduce((a, q) => !a || q.end < a.end ? q : a, null), dish = (t || c)?.r;
+  front().append(box);
+  box.innerHTML = open?.[0] === 'cook' ? '' : rest ? `<div class="rest"><button type="button" class="cd" data-ex="${rest.ex}"><b data-end="${rest.end}" data-done="Πάμε"></b><span><i>Διάλειμμα</i><small>${esc(comesNext(rest.ex, rest.day))}</small></span></button><button type="button" data-rest="-15">−15″</button><button type="button" data-rest="15">+15″</button><button type="button" data-rest="0">Τέλος</button></div>`
+    : c ? `<div class="rest"><button type="button" class="cd" data-dish="${dish}">${t ? `<b data-end="${t.end}" data-done="Έτοιμο"></b>` : ''}<span>${esc(short(dish))}<small>${t ? 'Βήμα ' + t.s : 'Μαγειρεύεις τώρα'}</small></span></button><button type="button" data-dish="${dish}">Άνοιξε</button></div>` : '';
+  stayOn(); tick();
+}
+
 // ---------- Tab 1: programme ----------
-let pickedDay = null, morning = 'floor';
+let pickedDay = null, morning = 'floor', trainView = 'day';
 const training = () => S.state.training || {};
-const curDay = () => DAYS.find(d => d.id === (pickedDay || training().next)) || DAYS[0];
+const unfinished = () => { const l = S.logs.filter(q => q.date === today() && DAYS.some(d => d.id === q.day)).sort((a, b) => (b.at || 0) - (a.at || 0))[0], t = training().last; return l && !(t?.date === today() && t.day === l.day) && l.day; }; // the phone may reload the page in the middle of a workout
+const curDay = () => DAYS.find(d => d.id === (pickedDay || unfinished() || training().next)) || DAYS[0];
 const logsOf = ex => S.logs.filter(l => l.ex === ex && isDate(l.date) && Array.isArray(l.sets)).sort((a, b) => a.date < b.date ? 1 : -1);
 const lastBefore = (ex, date) => logsOf(ex).find(l => l.date < date);
+const nowLog = ex => S.logs.find(l => l.id === today() + '_' + ex), nowSets = ex => nowLog(ex)?.sets || [];
 const setsText = (l, ex) => {
   const u = EX[ex].unit === 's' ? '″' : '', kg = [...new Set(l.sets.map(s => s.kg ?? null))];
   return kg.length === 1 ? `${kg[0] == null ? '' : nf(kg[0], 2) + ' kg × '}${l.sets.map(s => nf(s.reps) + u).join(', ')}` : l.sets.map(s => `${s.kg == null ? '' : nf(s.kg, 2) + ' × '}${nf(s.reps)}${u}`).join(', ');
 };
-const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const x = d.list.find(q => q[0] === ex); if (x) return x; } };
+// The day's list with today's changes. slot: the exercise of the programme, x: what is done in its place
+const listOf = d => { const a = S.state.alt, sw = a?.date === today() ? a.swaps : {}; return d.list.map(x => { const q = (ALT[x[0]] || []).find(q => q[0] === sw[d.id + ':' + x[0]]); return { slot: x[0], x: q ? q[1] ? q : [q[0], x[1], x[2], x[3]] : x }; }); };
+const nextOf = (ex, d = curDay()) => { const L = listOf(d), at = L.findIndex(q => q.x[0] === ex); return [...L.slice(at + 1), ...L.slice(0, at)].find(q => nowSets(q.x[0]).length < q.x[1])?.x[0]; }; // the next exercise with sets left
+const comesNext = (ex, d) => { const n = listOf(d).find(q => q.x[0] === ex)?.x[1], k = nowSets(ex).length; return k < n ? `σετ ${k + 1} από ${n}` : EX[nextOf(ex, d)]?.name; };
+const others = (d, slot) => (ALT[slot] || []).filter(q => !listOf(d).some(z => z.x[0] === q[0]));
+const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const q = listOf(d).find(q => q.x[0] === ex); if (q) return q.x; } };
 const planText = ([ex, sets, lo, hi, o = {}]) => `${sets} × ${lo === hi ? lo : lo + '–' + hi}${EX[ex].unit === 's' ? '″' : ''}${o.side ? ' ' + o.side : ''}`;
 const barbell = ['bench', 'squat', 'thrust'];
+const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && !EX[ex].body && !p[4]?.body && l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]); };
 function nextStep(ex) {
-  const p = planOf(ex), l = logsOf(ex)[0]; if (!p || !l || EX[ex].body || p[4]?.body) return null;
-  const top = l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]);
-  if (!top) return null;
+  const l = logsOf(ex)[0]; if (!topped(ex, l)) return null;
   const kg = Math.max(...l.sets.map(s => s.kg || 0));
-  return barbell.includes(ex) && kg ? `Επόμενη φορά: ${nf(kg + 2.5, 2)} kg` : 'Επόμενη φορά: ανέβα ένα βήμα στα κιλά';
+  return `${l.date === today() ? 'επόμενη φορά' : 'σήμερα'} ${barbell.includes(ex) && kg ? nf(kg + 2.5, 2) + ' kg' : 'ένα βήμα πάνω'}`;
 }
-function exRow(x) {
-  const [ex, , , , o = {}] = x, e = EX[ex], done = S.logs.some(l => l.ex === ex && l.date === today()), last = logsOf(ex)[0], up = nextStep(ex);
-  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}</b><span class="plan">${planText(x)}${o.kg && !last ? ` · ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}</span>${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Τελευταία φορά ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}${up ? `<span class="up">${esc(up)}</span>` : ''}</span><span class="mark" aria-hidden="true">${done ? '<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>' : '<svg viewBox="0 0 24 24" class="go"><path d="M9 5l7 7-7 7"/></svg>'}</span></button></li>`;
+const doneOf = d => { const L = listOf(d), n = L.reduce((a, q) => a + q.x[1], 0), k = L.reduce((a, q) => a + (nowLog(q.x[0])?.day === d.id ? Math.min(q.x[1], nowSets(q.x[0]).length) : 0), 0); return { n, k }; };
+function exRow({ slot, x }) {
+  const [ex, n, , , o = {}] = x, e = EX[ex], k = nowSets(ex).length, last = logsOf(ex)[0], up = nextStep(ex);
+  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
 }
-function renderTrain() {
-  const d = curDay(), next = training().next || DAYS[0].id, m = MORNING[morning];
-  $('#programma').innerHTML = `
-<header class="band"><div class="wrap hero">
-  <div><h1>${esc(d.name)}</h1><p class="lead">${esc(d.focus)}. ${d.id === next ? 'Είναι η επόμενη προπόνησή σου.' : 'Επόμενη στη σειρά είναι η ' + esc(DAYS.find(q => q.id === next).name) + '.'}</p>
-  <div class="plates" role="group" aria-label="Διάλεξε προπόνηση">${DAYS.map(q => `<button type="button" class="pl ${q.id}" data-day="${q.id}" aria-pressed="${q.id === d.id}"><i></i><span>${esc(q.name)}</span></button>`).join('')}</div></div>
-  <div class="pic">${live(d.list[0][0])}</div></div></header>
-<section class="wrap"><p class="hint">Πάτησε μια άσκηση για να δεις πώς γίνεται και να γράψεις τα κιλά σου.</p>
-  <ul class="exs">${d.list.map(exRow).join('')}</ul>
-  <button type="button" class="main" id="finish">Τελείωσα την ${esc(d.name)}</button>
-  ${training().last && isDate(training().last.date) ? `<p class="small">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === training().last.day)?.name)}, ${dmyy(training().last.date)}.</p>` : ''}</section>
-<section class="wrap cols"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
-  <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="text" data-ex="walk">Πώς γίνεται το γρήγορο περπάτημα</button></div>
-  <div><h2>Κανόνες</h2><ul class="rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, +2,5 kg ή το επόμενο βήμα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς. Μια ${link('μικρή μελέτη σε πάγκο', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12801646/')} δεν βρήκε διαφορά στην πίεση, αλλά οι ερευνητές προτείνουν την εκπνοή.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul><p class="small">Οι κανόνες για τη μέση και το όριο είναι δική μου προφύλαξη.</p></div></section>
-<section class="tint"><div class="wrap"><h2>Το πρωί στη δουλειά</h2><div class="seg" role="group" aria-label="Εκδοχή">${Object.entries(MORNING).map(([k, v]) => `<button type="button" data-morning="${k}" aria-pressed="${k === morning}">${esc(v.name)}</button>`).join('')}</div>
+function dayView(d) {
+  const t = training().last;
+  return `<section class="wrap"><ul class="group exs">${listOf(d).map(exRow).join('')}</ul>
+  <div class="dayend"><button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>
+  <button type="button" class="warn" data-train="rules" data-to="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/></svg><span><b>Πότε σταματάς</b>Αν μουδιάσει ή πονέσει το πόδι. Δες και πότε καλείς 112.</span>${GO}</button></div>
+  ${t && isDate(t.date) ? `<p class="small mid">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === t.day)?.name)}, ${dmyy(t.date)}.</p>` : ''}</section>`;
+}
+function workView() {
+  const m = MORNING[morning];
+  return `<section class="wrap">${seg('morning', morning, Object.entries(MORNING).map(([k, v]) => [k, v.name]), 'Εκδοχή', '')}
   <p>${esc(m.rounds)}. 3 πρωινά την εβδομάδα τις πρώτες 2 εβδομάδες, μετά 4 με 5. Όταν γίνει εύκολο, κράτημα 8″ και μετά τρίτος γύρος.</p>
-  <ul class="tiles">${m.list.map(([ex, t]) => `<li><button type="button" class="tile" data-ex="${ex}">${still(ex, .9)}<b>${esc(EX[ex].name)}</b><span>${esc(t)}</span></button></li>`).join('')}</ul></div></section>
-<section class="wrap cols"><div class="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p><p class="small">Πηγές: ${link('NHS, μέση', 'https://www.nhs.uk/conditions/sciatica/')}, ${link('NHS, πόνος στο στήθος', 'https://www.nhs.uk/conditions/heart-attack/')}, ${link('NHS, λιποθυμία', 'https://www.nhs.uk/conditions/fainting/')}</p></div>
-  <div><h2>Γιατί έτσι</h2><ul class="why">${TRAIN_WHY.map(([t, s, u]) => `<li>${esc(t)} ${link(s, u)}</li>`).join('')}</ul></div></section>`;
+  <ul class="tiles">${m.list.map(([ex, t]) => `<li><button type="button" class="tile" data-ex="${ex}" data-info="1">${still(ex, .9)}<b>${esc(EX[ex].name)}</b><span>${esc(t)}</span></button></li>`).join('')}</ul></section>`;
 }
-function exSheet(ex) {
-  const e = EX[ex], p = ex === 'walk' ? null : planOf(ex), mine = !!p, now = logsOf(ex).find(l => l.date === today()), prev = lastBefore(ex, today()), n = mine ? p[1] : 0, up = nextStep(ex);
-  const val = (i, k) => now?.sets[i]?.[k], hint = (i, k) => prev?.sets[Math.min(i, prev.sets.length - 1)]?.[k] ?? (k === 'kg' ? p[4]?.kg : p[2]);
-  const hist = logsOf(ex).slice(0, 6);
-  return `<h2 id="sheetTitle">${esc(e.name)}</h2><p class="sub">${esc(e.en)}${mine ? ' · ' + planText(p) : ''}</p>
-<div class="stage">${live(ex)}</div><p class="mus"><i></i>${esc(e.muscles)}</p>${mine ? '<button type="button" class="text" id="toLog">Γράψε τα σημερινά σου σετ</button>' : ''}
+const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
+  <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="btn" data-ex="walk" data-info="1">Πώς γίνεται το γρήγορο περπάτημα</button></div>
+  <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, +2,5 kg ή το επόμενο βήμα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
+  <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
+function renderTrain() {
+  const d = curDay(), next = training().next || DAYS[0].id;
+  $('#programma').innerHTML = `<header class="band"><div class="wrap">${seg('train', trainView, [['day', 'Προπόνηση'], ['work', 'Στη δουλειά'], ['rules', 'Οδηγίες']], 'Μέρος του προγράμματος')}
+${trainView === 'day' ? `<div class="hero"><div><h1>${esc(d.name)}</h1><p class="lead">${esc(d.focus)}.${d.id === next ? '' : ' Επόμενη στη σειρά: ' + esc(DAYS.find(q => q.id === next).name) + '.'}</p>
+  <div class="plates" role="group" aria-label="Διάλεξε προπόνηση">${DAYS.map(q => { const { n, k } = doneOf(q); return `<button type="button" class="pl ${q.id}" data-day="${q.id}" aria-pressed="${q.id === d.id}"${k ? ` aria-label="${esc(q.name)}, ${k} από ${n} σετ"` : ''} style="--f:${k / n}"><i>${k >= n ? TICK : ''}</i><span>${esc(q.name)}</span></button>`; }).join('')}</div></div>
+  <div class="pic">${live(listOf(d)[0].x[0])}</div></div>` : trainView === 'work' ? '<h1>Το πρωί στη δουλειά</h1><p class="lead">Κορμός και ισορροπία, χωρίς βάρη.</p>' : '<h1>Οδηγίες</h1><p class="lead">Πόσο συχνά, πόσο βαριά και πότε σταματάς.</p>'}</div></header>${{ day: dayView, work: workView, rules: rulesView }[trainView](d)}`;
+}
+
+// ---------- An open exercise: first the sets, then how it is done ----------
+let edit = null, draft = null, extra = false, panel = null; // the set being corrected, numbers typed but not saved, one more set, 'alt' or 'note'
+const calmExercise = () => { edit = draft = panel = null; extra = false; };
+function suggest(ex, i) { // the numbers that wait in the boxes: the last time's, and today's own changes carried on
+  const p = planOf(ex), now = nowSets(ex), prev = lastBefore(ex, today()), L = prev?.sets || [], at = k => L[Math.min(k, L.length - 1)], up = barbell.includes(ex) && topped(ex, prev);
+  if (i) return { kg: Math.max(0, now[i - 1].kg + (L.length ? at(i).kg - at(i - 1).kg : 0)), reps: up || !L.length ? now[i - 1].reps : at(i).reps };
+  return L.length ? { kg: L[0].kg + (up ? 2.5 : 0), reps: up ? p[2] : L[0].reps } : { kg: p[4]?.kg, reps: p[2] };
+}
+function logView(ex) {
+  const e = EX[ex], d = curDay(), L = listOf(d), at = L.findIndex(q => q.x[0] === ex), { slot, x: p } = L[at], n = p[1], sets = nowSets(ex), prev = lastBefore(ex, today()), u = e.unit === 's' ? '″' : '';
+  const cur = edit ?? (sets.length < n || extra ? sets.length : null), txt = s => (s.kg == null ? '' : nf(s.kg, 2) + '\u00a0×\u00a0') + nf(s.reps) + u, val = v => typeof v === 'string' ? v : Number.isFinite(v) ? nf(v, 2) : '';
+  const note = S.state.notes?.text?.[ex] || '', opts = others(d, slot);
+  const card = i => {
+    const v = draft?.ex === ex && draft.i === i ? draft : edit === null ? suggest(ex, i) : sets[i], was = prev?.sets[i];
+    return `<form class="card" id="logForm" novalidate><p class="nowt"><b>${edit === null ? `Σετ ${i + 1} από ${Math.max(n, i + 1)}` : `Διόρθωση στο σετ ${i + 1}`}</b><span>${was ? 'Τελευταία φορά ' + txt(was) : prev ? '' : 'Πρώτη φορά'}</span></p>
+${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${barbell.includes(ex) ? 'σήμερα +2,5 kg.' : 'ανέβα ένα βήμα στα κιλά.'}</p>` : ''}<div class="nums">${e.body || p[4]?.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
+<p class="err" id="logErr" role="alert"></p><button class="main wide" id="ok">${edit === null ? TICK + 'Έγινε' : 'Αποθήκευση'}</button>${edit === null ? '' : '<div class="acts"><button type="button" class="text" data-setdel>Σβήσε το σετ</button><button type="button" class="text" data-setedit="">Άκυρο</button></div>'}</form>`;
+  };
+  const rows = Array.from({ length: Math.max(sets.length, cur === null ? 0 : cur + 1) }, (_, i) => i === cur ? card(i) : `<button type="button" class="did" data-setedit="${i}" aria-label="Σετ ${i + 1}: ${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' κιλά, '}${nf(sets[i].reps)} ${u ? 'δευτερόλεπτα' : 'επαναλήψεις'}. Πάτησε για διόρθωση."><span>${i + 1}</span><b>${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' kg × '}${nf(sets[i].reps)}${u}</b><small>${prev?.sets[i] ? 'τελευταία φορά ' + txt(prev.sets[i]) : ''}</small>${TICK}</button>`).join('');
+  const after = nextOf(ex), alt = (q, back) => `<button type="button" class="ex" data-alt="${slot}:${q[0]}"><span class="thumb">${still(q[0], .85)}</span><span class="t"><b>${esc(EX[q[0]].name)}</b><span class="plan">${planText(q)}</span><span class="last">${back ? 'Η άσκηση του προγράμματος' : esc(EX[q[0]].muscles)}</span></span>${GO}</button>`;
+  return `<div class="chips"><button type="button" data-how>Πώς γίνεται</button>${opts.length || slot !== ex ? `<button type="button" data-panel="alt" aria-expanded="${panel === 'alt'}">Άλλη άσκηση</button>` : ''}${note ? '' : `<button type="button" data-panel="note" aria-expanded="${panel === 'note'}">Σημείωση</button>`}</div>
+${panel === 'alt' ? `<div class="alts"><p class="small">Για σήμερα μόνο, αν το μηχάνημα είναι πιασμένο. Ο ίδιος μυς, άλλη κίνηση.</p><div class="group">${slot !== ex ? alt(d.list.find(x => x[0] === slot), 1) : ''}${opts.map(q => alt(q[1] ? q : [q[0], p[1], p[2], p[3]])).join('')}</div></div>` : ''}
+${panel === 'note' ? `<form id="noteForm" class="alts" novalidate><label class="f">Η σημείωσή σου για αυτή την άσκηση<input id="note" maxlength="120" autocomplete="off" placeholder="π.χ. κάθισμα στο 4" value="${esc(note)}"></label><button class="main">Αποθήκευση</button></form>` : note ? `<button type="button" class="note1" data-panel="note" aria-label="Σημείωση: ${esc(note)}. Πάτησε για αλλαγή.">${esc(note)}</button>` : ''}
+${S.logs.some(l => l.date === today()) ? '' : '<p class="hint">Πρώτα ζέσταμα: 5 λεπτά και 2 ελαφριά σετ.</p>'}<div class="sets">${rows}</div>
+${cur === null ? `<div class="after">${after ? `<button type="button" class="main wide" data-ex="${after}">Επόμενη: ${esc(EX[after].name)}</button>` : `<button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>`}<button type="button" class="text" data-extra>Κι άλλο σετ</button></div>` : ''}`;
+}
+const elapsed = () => { const a = S.logs.filter(l => l.date === today() && l.at).map(l => l.at), m = a.length ? Math.floor((Date.now() - Math.min(...a)) / 6e4) : 0; return m > 0 && m < 240 ? `, ${m} ${m === 1 ? 'λεπτό' : 'λεπτά'}` : ''; };
+function strip(ex) {
+  const d = curDay(), L = listOf(d);
+  return `<p class="day"><b>${esc(d.name)}</b> Άσκηση ${L.findIndex(q => q.x[0] === ex) + 1} από ${L.length}${elapsed()}</p><div class="strip" role="group" aria-label="Οι ασκήσεις της ημέρας">${L.map(({ x }) => { const k = nowSets(x[0]).length; return `<button type="button" data-ex="${x[0]}"${x[0] === ex ? ' aria-current="true"' : ''} aria-label="${esc(EX[x[0]].name)}, ${k} από ${x[1]} σετ">${still(x[0], .85)}${k >= x[1] ? `<i>${TICK}</i>` : ''}</button>`; }).join('')}</div>`;
+}
+function exSheet(ex, info) {
+  const e = EX[ex], p = !info && listOf(curDay()).find(q => q.x[0] === ex)?.x, hist = logsOf(ex).filter(l => l.date < today()).slice(0, 12);
+  return `${p ? `<header class="band" id="strip">${strip(ex)}</header>` : ''}<div class="pad"><h2 id="sheetTitle">${esc(e.name)}</h2><p class="sub">${esc(e.en)}${p ? ', ' + planText(p) : ''}</p>
+${p ? `<div id="log" data-ex="${ex}">${logView(ex)}</div>${hist.length ? `<details class="hist"><summary>Ιστορικό</summary><ul>${hist.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul></details>` : ''}` : ''}
+<h3 id="how">Πώς γίνεται</h3><div class="stage">${live(ex)}</div><p class="mus"><i></i>${esc(e.muscles)}</p>
+${e.video ? `<p><a class="btn" href="https://www.youtube.com/watch?v=${e.video}" target="_blank" rel="noopener">Δες βίντεο, ${e.sec} δευτερόλεπτα</a></p>${e.videoNote ? `<p class="small">${esc(e.videoNote)}</p>` : ''}` : ''}
+<ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
 <div class="pair"><figure>${still(ex, 0)}<figcaption>Αρχή</figcaption></figure><figure>${still(ex, 1)}<figcaption>Τέλος</figcaption></figure></div>
-<h3>Πώς γίνεται</h3><ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
 <h3>Συχνά λάθη</h3><ul class="bad">${e.wrong.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
-<p><a class="btn" href="${e.video}" target="_blank" rel="noopener">Δες βίντεο στο YouTube</a></p>${e.videoNote ? `<p class="small">${esc(e.videoNote)}</p>` : ''}
-${e.photo ? `<figure class="photo"><img src="photos/${e.photo}.jpg" alt="Το μηχάνημα στο γυμναστήριό σου" loading="lazy"><figcaption>Στο γυμναστήριό σου</figcaption></figure>` : ''}
-${mine ? `<form id="logForm" data-ex="${ex}" novalidate><h3>Σήμερα</h3>${prev ? `<p class="small">Τελευταία φορά ${dmy(prev.date)}: ${esc(setsText(prev, ex))}</p>` : ''}${up && !now ? `<p class="up">${esc(up)}</p>` : ''}
-<div class="sets">${Array.from({ length: Math.max(n, now?.sets.length || 0) }, (_, i) => `<div class="set"><span>Σετ ${i + 1}</span>${e.body || (p[4]?.body) ? '' : `<label>Κιλά${e.hand ? ' σε κάθε χέρι' : ''}<input id="kg${i}" inputmode="decimal" autocomplete="off" placeholder="${hint(i, 'kg') == null ? '' : nf(hint(i, 'kg'), 2)}" value="${val(i, 'kg') == null ? '' : nf(val(i, 'kg'), 2)}"></label>`}<label>${e.unit === 's' ? 'Δευτερόλεπτα' : 'Επαναλήψεις'}<input id="rep${i}" inputmode="numeric" autocomplete="off" placeholder="${esc(hint(i, 'reps'))}" value="${esc(val(i, 'reps'))}"></label></div>`).join('')}</div>
-<p class="err" id="logErr" role="alert"></p><div class="acts"><button class="main">Αποθήκευση</button>${now ? '<button type="button" class="text" id="logDel">Σβήσε τη σημερινή καταγραφή</button>' : ''}</div></form>` : ''}
-${hist.length ? `<h3>Ιστορικό</h3><ul class="hist">${hist.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul>` : ''}`;
+${e.photo ? `<figure class="photo"><img src="photos/${e.photo}.jpg" alt="Το μηχάνημα στο γυμναστήριό σου" loading="lazy"><figcaption>Στο γυμναστήριό σου</figcaption></figure>` : ''}</div>`;
 }
-async function saveLog(f) {
-  const ex = f.dataset.ex, sets = [], err = $('#logErr');
-  err.textContent = '';
-  for (let i = 0; $('#rep' + i); i++) {
-    const r = parse($('#rep' + i).value), kgEl = $('#kg' + i), kg = kgEl ? parse(kgEl.value) : null;
-    if (r === null && kg === null) continue;
-    if (r === null) return err.textContent = `Σετ ${i + 1}: γράψε και ${EX[ex].unit === 's' ? 'τα δευτερόλεπτα' : 'τις επαναλήψεις'}.`;
-    if (!(r >= 1 && r <= 600 && Number.isInteger(r))) return err.textContent = `Σετ ${i + 1}: ${EX[ex].unit === 's' ? 'τα δευτερόλεπτα' : 'οι επαναλήψεις'} θέλουν ακέραιο αριθμό, π.χ. ${EX[ex].unit === 's' ? 30 : 10}.`;
-    if (kgEl && !kgEl.value.trim()) return err.textContent = `Σετ ${i + 1}: γράψε και τα κιλά. Αν δεν είχες βάρος, γράψε 0.`;
-    if (kg !== null && !(kg >= 0 && kg <= 400)) return err.textContent = `Σετ ${i + 1}: τα κιλά θέλουν αριθμό από 0 ως 400, π.χ. 62,5.`;
-    sets.push(kg === null ? { reps: r } : { kg, reps: r });
-  }
-  if (!sets.length) return err.textContent = 'Γράψε τουλάχιστον ένα σετ.';
-  if (await save('logs', today() + '_' + ex, { date: today(), ex, day: curDay().id, sets })) { closeSheet(); toast('Αποθηκεύτηκε: ' + EX[ex].name); }
+function renderLog() {
+  const box = $('#log'); if (!box) return; const ex = box.dataset.ex, a = document.activeElement, id = a?.id, at = a?.selectionStart;
+  if (!listOf(curDay()).some(q => q.x[0] === ex)) return closeSheet();
+  const x = $('.strip').scrollLeft; box.innerHTML = logView(ex); $('#strip').innerHTML = strip(ex); $('.strip').scrollLeft = x; const q = id && document.getElementById(id); if (q && box.contains(q)) { q.focus({ preventScroll: true }); if (at != null) q.setSelectionRange(at, at); }
+}
+const toButton = () => $('#ok')?.scrollIntoView({ block: 'nearest' }); // on a short screen the rest clock may cover it
+async function doSet() {
+  const ex = $('#log').dataset.ex, sets = [...nowSets(ex)], i = edit ?? sets.length, kgEl = $('#kg'), kg = kgEl && parse(kgEl.value), r = parse($('#rep').value), sec = EX[ex].unit === 's', err = t => { $('#logErr').textContent = t; };
+  if (r === null) return err(`Γράψε ${sec ? 'τα δευτερόλεπτα' : 'τις επαναλήψεις'}.`);
+  if (!(r >= 1 && r <= 600 && Number.isInteger(r))) return err(`${sec ? 'Τα δευτερόλεπτα' : 'Οι επαναλήψεις'} θέλουν ακέραιο αριθμό, π.χ. ${sec ? 30 : 10}.`);
+  if (kgEl && kg === null) return err('Γράψε και τα κιλά. Αν δεν είχες βάρος, γράψε 0.');
+  if (kgEl && !(kg >= 0 && kg <= 400)) return err('Τα κιλά θέλουν αριθμό από 0 ως 400, π.χ. 62,5.');
+  const fresh = edit === null, typed = [edit, extra, { ex, i, kg: kgEl?.value, reps: $('#rep').value }]; calmExercise();
+  sets[i] = kgEl ? { kg, reps: r } : { reps: r };
+  const saved = save('logs', today() + '_' + ex, { date: today(), ex, day: curDay().id, at: nowLog(ex)?.at || Date.now(), sets });
+  if (fresh) comesNext(ex, curDay()) ? startRest(ex) : endRest();
+  renderLog(); renderTrain(); toButton();
+  if (!await saved) { [edit, extra, draft] = typed; if (fresh) endRest(); renderLog(); } // the numbers stay in the boxes
+}
+async function delSet() {
+  const ex = $('#log').dataset.ex, old = nowLog(ex), at = edit, sets = old.sets.filter((_, i) => i !== at); calmExercise();
+  if (await save('logs', old.id, sets.length ? { ...old, sets } : null)) toast('Σβήστηκε το σετ.', () => save('logs', old.id, { ...old, sets: (S.logs.find(q => q.id === old.id)?.sets || []).toSpliced(at, 0, old.sets[at]) }).then(renderAll)); // sets done in the meantime stay
+  renderAll();
+}
+async function setAlt(v) {
+  const [slot, id] = v.split(':'), a = S.state.alt, swaps = a?.date === today() ? { ...a.swaps } : {}, k = curDay().id + ':' + slot;
+  id === slot ? delete swaps[k] : swaps[k] = id;
+  if (await save('state', 'alt', { date: today(), swaps })) { showSheet('ex', id); renderTrain(); }
+}
+async function setNote() {
+  const ex = $('#log').dataset.ex, t = $('#note').value.trim(), text = { ...(S.state.notes?.text || {}) }; t ? text[ex] = t : delete text[ex];
+  if (await save('state', 'notes', { text })) { panel = null; renderLog(); }
+}
+async function finish() {
+  const c = curDay(), old = S.state.training || null, next = DAYS[(DAYS.indexOf(c) + 1) % 4].id;
+  if (await save('state', 'training', { next, last: { day: c.id, date: today() } })) { pickedDay = null; endRest(); if (sheet.open) closeSheet(); renderAll(); scrollTo(0, 0); toast(`Μπράβο. Επόμενη: ${DAYS.find(q => q.id === next).name}.`, () => save('state', 'training', old).then(renderAll)); }
 }
 
 // ---------- Tab 2: measurements ----------
 const T = {
   measures: { title: 'μέτρηση', fields: [
-    { k: 'weight', name: 'Βάρος', unit: 'kg', min: 30, max: 250, d: 1 }, { k: 'fat', name: 'Λίπος', unit: '%', min: 3, max: 60, d: 1 }, { k: 'muscle', name: 'Μυϊκή μάζα', unit: 'kg', min: 10, max: 120, d: 1 },
-    { k: 'visceral', name: 'Σπλαχνικό λίπος', unit: '', min: 1, max: 60, d: 1, help: 'Το λίπος γύρω από τα όργανα, ο δείκτης που δείχνει η ζυγαριά' }, { k: 'water', name: 'Νερό', unit: '%', min: 20, max: 80, d: 1 }, { k: 'waist', name: 'Μέση', unit: 'cm', min: 40, max: 200, d: 1, help: 'Με μεζούρα, στο ύψος του αφαλού' }] },
+    { k: 'weight', name: 'Βάρος', unit: 'kg', min: 30, max: 250, d: 1 }, { k: 'waist', name: 'Μέση', unit: 'cm', min: 40, max: 200, d: 1, help: 'Με μεζούρα, στο ύψος του αφαλού' }, { k: 'fat', name: 'Λίπος', unit: '%', min: 3, max: 60, d: 1 }, { k: 'skeletal', name: 'Σκελετικοί μύες', unit: '%', min: 10, max: 70, d: 1, help: 'Αν η ζυγαριά τους δίνει σε ποσοστό' },
+    { k: 'muscle', name: 'Μυϊκή μάζα', unit: 'kg', min: 10, max: 120, d: 1, help: 'Αν τη δίνει σε κιλά' }, { k: 'visceral', name: 'Σπλαχνικό λίπος', unit: '', min: 1, max: 60, d: 1, help: 'Το λίπος γύρω από τα όργανα, ο δείκτης που δείχνει η ζυγαριά' }, { k: 'water', name: 'Νερό', unit: '%', min: 20, max: 80, d: 1 }] },
   labs: { title: 'ανάλυση', fields: [
     { k: 'ldl', name: 'LDL', unit: 'mg/dL', min: 10, max: 600, d: 0, help: 'Η «κακή» χοληστερίνη' }, { k: 'total', name: 'Ολική χοληστερίνη', unit: 'mg/dL', min: 50, max: 900, d: 0 }, { k: 'hdl', name: 'HDL', unit: 'mg/dL', min: 5, max: 200, d: 0, help: 'Η «καλή» χοληστερίνη' }, { k: 'tg', name: 'Τριγλυκερίδια', unit: 'mg/dL', min: 10, max: 5000, d: 0, help: 'Λίπος που κυκλοφορεί στο αίμα' }] }
 };
 const metric = { measures: 'weight', labs: 'ldl' };
+let measureView = 'measures', range = null, allRecs = false;
+const field = list => T[list].fields.find(f => f.k === metric[list]);
 const series = (list, k) => S[list].filter(m => typeof m[k] === 'number').map(m => ({ date: m.date, v: m[k] }));
-function tracker(list) {
-  const t = T[list], F = t.fields.find(f => f.k === metric[list]), all = S[list];
-  if (!all.length) return `<div class="empty"><p>${S.ready ? 'Δεν υπάρχει ακόμη ' + t.title + '. Βάλε την πρώτη και από τη δεύτερη θα βλέπεις τη διαφορά.' : 'Φορτώνω τα στοιχεία σου…'}</p></div>`;
-  const s = series(list, F.k), last = s.at(-1), first = s[0];
-  return `<div class="chips" role="group" aria-label="Τι δείχνει το γράφημα">${t.fields.map(f => { const q = series(list, f.k), l = q.at(-1); return `<button type="button" data-metric="${list}:${f.k}" aria-pressed="${f.k === F.k}"><span>${esc(f.name)}</span><b>${l ? nf(l.v, f.d) + (f.unit && f.unit !== 'mg/dL' ? ' ' + f.unit : '') : '–'}</b><small>${q.length > 1 ? signed(l.v - q[0].v, f.d) + ' από την αρχή' : q.length ? 'πρώτη τιμή' : 'καμία τιμή'}</small></button>`; }).join('')}</div>
-${s.length ? `<div class="chart" data-chart="${list}" tabindex="0" role="img" aria-label="${esc(F.name)}: από ${nf(first.v, F.d)} στις ${dmyy(first.date)} σε ${nf(last.v, F.d)} στις ${dmyy(last.date)}"><svg></svg><div class="tip" hidden></div></div>` : `<p class="empty">Δεν έχεις βάλει τιμή για «${esc(F.name)}».</p>`}`;
+// Average weight: every weighing pulls the line towards itself, more when more days have passed (7-day formula of https://libra-app.eu/support/trend/).
+// It starts from the mean of the first week, so that one odd first day does not count for a month.
+function trend() {
+  const d = Object.values(series('measures', 'weight').reduce((a, p) => { const q = a[p.date] ||= { date: p.date, v: 0, n: 0 }; q.v = (q.v * q.n + p.v) / ++q.n; return a; }, {})), w = d.filter(q => between(d[0].date, q.date) < 7);
+  let t = w.reduce((a, q) => a + q.v, 0) / w.length;
+  return d.map((q, i) => ({ date: q.date, v: q.v, t: t += i ? (1 - Math.exp(-between(d[i - 1].date, q.date) / 7)) * (q.v - t) : 0 }));
 }
-function table(list) {
-  const t = T[list], used = t.fields.filter(f => S[list].some(m => typeof m[f.k] === 'number'));
-  if (!S[list].length) return '';
-  return `<ul class="recs">${[...S[list]].reverse().map(m => `<li><div><b>${dmyy(m.date)}</b><p>${used.filter(f => typeof m[f.k] === 'number').map(f => `<span>${esc(f.name)} <b>${nf(m[f.k], f.d)}</b>${f.unit ? ' ' + f.unit : ''}</span>`).join('')}</p></div><div class="acts"><button type="button" class="text" data-edit="${list}:${esc(m.id)}">Διόρθωση</button><button type="button" class="text" data-del="${list}:${esc(m.id)}">Διαγραφή</button></div></li>`).join('')}</ul>`;
+const ranges = (list, s) => { const d = between(s[0].date, today()); return list === 'measures' && d > 31 ? [['30', '1 μήνας'], ...(d > 92 ? [['91', '3 μήνες']] : []), ['0', 'Όλα']] : []; };
+const rangeNow = (list, s) => ranges(list, s).some(q => q[0] === range) ? range : '0';
+const points = list => list === 'measures' && metric.measures === 'weight' ? trend() : series(list, metric[list]).map(p => ({ ...p, t: p.v }));
+function hero(list) {
+  const t = T[list], F = field(list), s = points(list), last = s.at(-1), avg = F.k === 'weight' && s.length > 1;
+  if (!S[list].length) return `<div class="empty"><p>${S.ready ? 'Δεν υπάρχει ακόμη ' + t.title + '. Βάλε την πρώτη και από τη δεύτερη θα βλέπεις τη διαφορά.' : 'Φορτώνω τα στοιχεία σου…'}</p></div>`;
+  if (!last) return `<p class="empty">Δεν έχεις βάλει τιμή για «${esc(F.name)}».</p>`;
+  const R = ranges(list, s);
+  return `<div class="big"><b>${fix(last.t, F.d)}</b><p>${esc(F.unit)}${avg ? ', μέσος όρος' : ''}<br>${avg ? `${last.date === today() ? 'σήμερα' : 'στις ' + (last.date.slice(0, 4) === today().slice(0, 4) ? dmy : dmyy)(last.date)} έδειξε ${nf(last.v, F.d)}` : dmyy(last.date)}</p></div>
+${s.length < 2 ? '' : `<div class="chart" data-chart="${list}" tabindex="0" role="img" aria-label="${esc(F.name)}${avg ? ', μέσος όρος' : ''}: από ${nf(s[0].t, F.d)} στις ${dmyy(s[0].date)} σε ${nf(last.t, F.d)} στις ${dmyy(last.date)}"><svg></svg><div class="tip" hidden></div></div>`}
+${avg ? '<p class="key"><i class="dot"></i>κάθε ζύγιση <i class="line"></i>μέσος όρος</p>' : ''}${R.length ? seg('range', rangeNow(list, s), R, 'Διάστημα') : ''}`;
+}
+const tiles = list => `<div class="chipset" role="group" aria-label="Τι δείχνει το γράφημα">${T[list].fields.filter((f, i) => i < 3 || list === 'labs' || series(list, f.k).length).map(f => { const q = f.k === 'weight' ? trend().map(p => ({ v: p.t })) : series(list, f.k), l = q.at(-1); return `<button type="button" data-metric="${list}:${f.k}" aria-pressed="${f.k === metric[list]}"><span>${esc(f.name)}</span><b>${l ? nf(l.v, f.d) + (f.unit && f.unit !== 'mg/dL' ? ' ' + f.unit : '') : '–'}</b><small>${q.length > 1 ? signed(l.v - q[0].v, f.d) + ' από την αρχή' : q.length ? 'πρώτη τιμή' : 'καμία τιμή'}</small></button>`; }).join('')}</div>`;
+function records(list) {
+  const t = T[list], all = [...S[list]].reverse(), few = allRecs ? all : all.slice(0, 7);
+  if (!all.length) return '';
+  return `<ul class="group recs">${few.map(m => `<li><button type="button" data-edit="${list}:${esc(m.id)}"><span><b>${dmyy(m.date)}</b>${t.fields.filter(f => typeof m[f.k] === 'number').map(f => `<span>${esc(f.name)} ${nf(m[f.k], f.d)}${f.unit ? (f.unit === '%' ? '' : ' ') + f.unit : ''}</span>`).join('')}</span>${GO}</button></li>`).join('')}</ul>${all.length > few.length ? `<button type="button" class="text" data-all>Δείξε και τις ${all.length}</button>` : ''}`;
 }
 function summary() {
   const w = S.measures.filter(m => typeof m.weight === 'number' && typeof m.fat === 'number');
   if (w.length < 2) return '';
   const fatKg = m => m.weight * m.fat / 100, a = w[0], b = w.at(-1), df = fatKg(b) - fatKg(a), dl = (b.weight - fatKg(b)) - (a.weight - fatKg(a));
-  return `<p class="lead">Από ${dmyy(a.date)}: <b>${signed(df)} kg λίπος</b> και <b>${signed(dl)} kg όλα τα υπόλοιπα</b> (μύες, νερό, οστά).</p>`;
+  return `<p>Από ${dmyy(a.date)}, κατά τη ζυγαριά: <b>${signed(df)} kg λίπος</b> και <b>${signed(dl)} kg όλα τα υπόλοιπα</b> (μύες, νερό, οστά).</p>`;
+}
+// What the numbers mean. Food changes only on the rule of «Οδηγίες»: more than 1 kg in 3 weeks.
+// The pace is a straight line through the weighings of the last 4 weeks without the oddest one, and it has to hold whichever other is left out: one odd day decides nothing
+const less = l => l.map((_, i) => l.filter((_, j) => j !== i)), days = l => between(l[0].date, l.at(-1).date);
+function line(l) { // [kg in 3 weeks, how far the weighings are from the line]
+  const mean = q => q.reduce((a, v) => a + v, 0) / q.length, t = l.map(p => between(l[0].date, p.date)), mt = mean(t), mv = mean(l.map(p => p.v)), b = l.reduce((a, p, i) => a + (t[i] - mt) * (p.v - mv), 0) / t.reduce((a, q) => a + (q - mt) ** 2, 0);
+  return [21 * b, l.reduce((a, p, i) => a + (p.v - mv - b * (t[i] - mt)) ** 2, 0)];
+}
+function weightSays() {
+  const s = trend(), last = s.at(-1); if (!last) return ['none'];
+  if (between(last.date, today()) > 14) return ['old', last];
+  const w = s.filter(p => between(p.date, last.date) <= 28), few = ['few', w.length, days(w)]; if (w.length < 6 || days(w) < 21) return few;
+  const sure = less(w).sort((a, b) => line(a)[1] - line(b)[1])[0], [pace] = line(sure); if (days(sure) < 14) return few;
+  return [Math.abs(pace) <= 1 ? 'same' : !less(sure).every(l => line(l)[0] * Math.sign(pace) > 1) ? 'maybe' : pace < 0 ? 'down' : 'up', pace];
+}
+// The first weeks of creatine bring about 1 kg of water. Counted from its first ✓, or from the first one after a month without it
+function newCreatine() {
+  const c = Object.keys(S.state).filter(k => k.startsWith('ate-') && S.state[k].cr).map(k => k.slice(4)).sort(), start = c.filter((d, i) => !i || between(c[i - 1], d) > 30).at(-1);
+  return !!start && between(start, today()) <= 42;
+}
+function waistSays() {
+  const s = series('measures', 'waist'), last = s.at(-1); if (!last) return ['none'];
+  const old = s.filter(p => between(p.date, last.date) >= 28), a = old.find(p => between(p.date, last.date) <= 100) || old.at(-1); if (!a) return ['few', last.v];
+  const d = last.v - a.v; return [d <= -2 ? 'down' : d >= 2 ? 'up' : 'same', d, between(a.date, last.date)];
+}
+function meaning() {
+  const [w, a, n] = weightSays(), [m, c, k] = waistSays(), three = 'σε 3 εβδομάδες', kg = v => nf(Math.abs(v), 1) + ' kg';
+  const one = { none: '<b>Ξεκίνα με μια ζύγιση.</b> Δύο με τρεις φορές την εβδομάδα αρκούν, πρωί, πριν φας.', old: () => `Η τελευταία ζύγιση είναι από τις ${dmyy(a.date)}. Ζυγίσου ξανά, για να ξέρουμε πού βρίσκεσαι.`, few: () => `<b>Είναι νωρίς για συμπέρασμα.</b> Θέλω 4 εβδομάδες με 2 ή 3 ζυγίσεις την καθεμία. Τώρα έχεις ${a === 1 ? 'μία ζύγιση' : `${a} ζυγίσεις σε ${span(n)}`}.`,
+    same: () => `<b>Το βάρος μένει σταθερό.</b> Το φαγητό μένει όπως είναι.`, maybe: () => `<b>Το βάρος ίσως ${a < 0 ? 'πέφτει' : 'ανεβαίνει'}, αλλά δεν φαίνεται καθαρά ακόμη.</b> Συνέχισε τις ζυγίσεις. Το φαγητό μένει όπως είναι.`, down: () => `<b>Έχασες ${kg(a)} ${three}</b>, πιο γρήγορα από όσο θέλουμε. Πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα.`, up: () => `<b>Πήρες ${kg(a)} ${three}.</b> ${a <= 2 && newCreatine() ? 'Τις πρώτες εβδομάδες με κρεατίνη περίπου 1 κιλό είναι νερό, όχι λίπος. Το φαγητό μένει όπως είναι.' : 'Βγάλε από το μενού το ψωμί με ταχίνι ή τη σοκολάτα.'}` }[w];
+  const two = { none: 'Μέτρα και τη μέση με μεζούρα, μία φορά τον μήνα.', few: () => `Η μέση είναι ${nf(c, 1)} cm. Ξαναμέτρησέ τη σε έναν μήνα.`,
+    same: () => 'Η μέση μένει ίδια, με διαφορά κάτω από 2 cm.', down: () => `<b>Η μέση μίκρυνε ${nf(-c, 1)} cm</b> σε ${span(k)}.${w === 'same' ? ' Αυτό θέλουμε: φεύγει λίπος, όχι κιλά.' : ''}`, up: () => `<b>Η μέση μεγάλωσε ${nf(c, 1)} cm</b> σε ${span(k)}. Μέτρησέ τη ξανά σε 2 εβδομάδες, στο ίδιο σημείο.` }[m];
+  const say = q => typeof q === 'function' ? q() : q;
+  return `<p>${say(one)}</p><p>${say(two)}</p>${summary()}`;
 }
 const phone = window.claude?.backup; // only in the phone version (phone/store.js)
+const howTo = () => `<section class="wrap cols"><div><h2>Κάθε πότε</h2><ul class="group rules"><li><b>Βάρος:</b> 2 με 3 φορές την εβδομάδα.</li><li><b>Μέση:</b> μία φορά τον μήνα, με μεζούρα.</li><li><b>Λίπος και μύες:</b> μία φορά τον μήνα. Αλλαγή 1 ή 2 μονάδων μπορεί να είναι λάθος της ζυγαριάς.</li></ul></div>
+<div><h2>Για να συγκρίνονται σωστά</h2><ul class="group rules"><li><b>Ίδια ζυγαριά</b> κάθε φορά.</li><li><b>Ίδια ώρα:</b> πρωί, μετά την τουαλέτα, πριν φας και πιεις.</li><li><b>Όχι μετά από προπόνηση.</b></li><li><b>Η μεζούρα στο ύψος του αφαλού,</b> οριζόντια, με την κοιλιά χαλαρή, αφού βγάλεις αέρα. Μέτρα δύο φορές και κράτα τον μέσο όρο.</li></ul></div></section>`;
 function renderMeasure() {
-  $('#metriseis').innerHTML = `
-<header class="band"><div class="wrap"><div class="row"><h1>Μετρήσεις</h1><button type="button" class="main light" data-add="measures">Νέα μέτρηση</button></div>${summary()}${tracker('measures')}</div></header>
-<section class="wrap cols"><div><h2>Όλες οι μετρήσεις</h2>${table('measures') || '<p>Εδώ θα μαζεύονται, με κουμπί για διόρθωση ή διαγραφή.</p>'}</div>
-<div><h2>Για να συγκρίνονται σωστά</h2><ul class="rules"><li><b>Ίδια ζυγαριά</b> κάθε φορά. Δύο μηχανήματα δίνουν διαφορετικά νούμερα.</li><li><b>Ίδια ώρα:</b> πρωί, μετά την τουαλέτα, πριν φας και πιεις.</li><li><b>Όχι μετά από προπόνηση.</b></li><li><b>Μία φορά τον μήνα</b> για το λίπος. Μετράει η πορεία, όχι μία τιμή.</li></ul><p class="small">Το νερό, το φαγητό και η πρόσφατη άσκηση μπορεί να αλλάξουν λίγο την ένδειξη: ${link('Potter 2025', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12678178')}. Το «μία φορά τον μήνα» είναι δική μου εκτίμηση.</p></div></section>
-<section class="tint"><div class="wrap"><div class="row"><h2>Αναλύσεις αίματος</h2><button type="button" class="main" data-add="labs">Νέα ανάλυση</button></div>${tracker('labs')}${table('labs')}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ασφαλείας</h2><p>Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη, γιατί το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο μία φορά τον μήνα, π.χ. στα Αρχεία του iCloud.</p><p class="acts"><button type="button" class="main" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></p><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`;
+  const v = measureView, L = v === 'labs' ? 'labs' : 'measures';
+  $('#metriseis').innerHTML = `<header class="band"><div class="wrap">${seg('measure', v, [['measures', 'Σώμα'], ['labs', 'Αίμα'], ['how', 'Οδηγίες']], 'Μέρος των μετρήσεων')}
+${v === 'how' ? '<h1>Οδηγίες</h1><p class="lead">Πότε και πώς μετράς.</p>' : `<div class="row"><h1>${S[L].length ? esc(field(L).name) : v === 'labs' ? 'Αναλύσεις αίματος' : 'Μετρήσεις'}</h1>${v === 'labs' ? '<button type="button" class="main light" data-add="labs">Νέα ανάλυση</button>' : '<button type="button" class="main light" data-weigh>+ Βάρος</button>'}</div>${hero(L)}`}</div></header>
+${v === 'how' ? howTo() : v === 'labs' ? `<section class="wrap cols"><div>${S.labs.length ? tiles('labs') : ''}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div><div>${S.labs.length ? '<h2>Όλες οι αναλύσεις</h2>' : ''}${records('labs')}</div></section>`
+    : `<section class="wrap cols"><div>${S.ready ? `<h2>Τι σημαίνει</h2><div class="group say">${meaning()}</div>` : ''}${S.measures.length ? tiles('measures') : ''}<button type="button" class="btn wide" data-add="measures">Νέα πλήρης μέτρηση</button></div>
+<div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ασφαλείας</h2><div class="group say"><p>Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο μία φορά τον μήνα, π.χ. στα Αρχεία του iCloud.</p><button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
   drawCharts();
 }
 function drawCharts() {
   for (const box of $$('[data-chart]')) {
-    const list = box.dataset.chart, F = T[list].fields.find(f => f.k === metric[list]), s = series(list, F.k), svg = $('svg', box), W = box.clientWidth, H = 210;
+    const list = box.dataset.chart, F = field(list), all = points(list), from = all.length && +rangeNow(list, all) ? addDays(today(), -range) : '', cut = all.filter(p => p.date >= from), s = cut.length ? cut : all.slice(-1), avg = F.k === 'weight' && all.length > 1, svg = $('svg', box), W = box.clientWidth, H = 184;
     if (!W || !s.length) continue;
-    const vs = s.map(p => p.v), span = Math.max(Math.max(...vs) - Math.min(...vs), F.d ? 2 : 20), lo = Math.min(...vs) - span * .25, hi = Math.max(...vs) + span * .3;
-    const t0 = day0(s[0].date), t1 = day0(s.at(-1).date), L = 46, R = 26, X = p => t1 > t0 ? L + (day0(p.date) - t0) / (t1 - t0) * (W - L - R) : (L + W - R) / 2, Y = v => 14 + (hi - v) / (hi - lo) * (H - 44);
-    const step = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(q => (hi - lo) / q <= 4) || 1000, ticks = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-    const P = s.map(p => [X(p), Y(p.v)]), e = P.at(-1), anchor = s.length > 1 ? 'end' : 'middle';
+    const vs = s.flatMap(p => [p.v, p.t]), wide = Math.max(Math.max(...vs) - Math.min(...vs), F.d ? 2 : 20), lo = Math.min(...vs) - wide * .25, hi = Math.max(...vs) + wide * .3;
+    const t0 = day0(s[0].date), t1 = day0(s.at(-1).date), L = 42, X = p => t1 > t0 ? L + 8 + (day0(p.date) - t0) / (t1 - t0) * (W - L - 34) : (L + W) / 2, Y = v => 14 + (hi - v) / (hi - lo) * (H - 44);
+    const step = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(q => (hi - lo) / q <= 4) || 1000, marks = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) marks.push(v);
+    const P = s.map(p => [X(p), Y(p.t), Y(p.v)]), e = P.at(-1), many = s.length > 1;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
-    svg.innerHTML = ticks.map(v => `<path class="grid" d="M${L} ${Y(v)}H${W - R}"/><text class="ax" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${nf(v, 1)}</text>`).join('') +
-      (P.length > 1 ? `<path class="ln" d="M${P.map(p => p.join(' ')).join('L')}"/>` : '') + P.map(p => `<circle class="pt" cx="${p[0]}" cy="${p[1]}" r="5"/>`).join('') +
-      `<text class="val" x="${e[0] + (anchor === 'end' ? 6 : 0)}" y="${e[1] - 13}" text-anchor="${anchor}">${nf(s.at(-1).v, F.d)}</text>` +
-      `<text class="ax" x="${P[0][0]}" y="${H - 6}" text-anchor="${s.length > 1 ? 'start' : 'middle'}">${dmyy(s[0].date)}</text>${s.length > 1 ? `<text class="ax" x="${W - R}" y="${H - 6}" text-anchor="end">${dmyy(s.at(-1).date)}</text>` : ''}<path class="cur" d=""/>`;
-    let at = s.length - 1; const tip = $('.tip', box);
-    const show = i => { at = i; tip.hidden = false; tip.textContent = `${dmyy(s[i].date)}: ${nf(s[i].v, F.d)}${F.unit ? ' ' + F.unit : ''}`; $('.cur', svg).setAttribute('d', `M${P[i][0]} 8V${H - 26}`); tip.style.left = Math.min(Math.max(P[i][0], 80), W - 80) + 'px'; };
+    svg.innerHTML = marks.map(v => `<path class="grid" d="M${L} ${Y(v)}H${W}"/><text class="ax" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${nf(v, 1)}</text>`).join('') +
+      (avg ? P.map(p => `<circle class="raw" cx="${p[0]}" cy="${p[2]}" r="3.5"/>`).join('') : '') + (P.length > 1 ? `<path class="ln" d="M${P.map(p => p[0] + ' ' + p[1]).join('L')}"/>` : '') + (avg ? `<circle class="pt" cx="${e[0]}" cy="${e[1]}" r="5.5"/>` : P.map(p => `<circle class="pt" cx="${p[0]}" cy="${p[1]}" r="5"/>`).join('')) +
+      `<text class="ax" x="${many ? L + 4 : P[0][0]}" y="${H - 4}" text-anchor="${many ? 'start' : 'middle'}">${dmyy(s[0].date)}</text>${many ? `<text class="ax" x="${W - 2}" y="${H - 4}" text-anchor="end">${dmyy(s.at(-1).date)}</text>` : ''}<path class="cur" d=""/>`;
+    let at = s.length - 1; const tip = $('.tip', box), u = F.unit ? ' ' + F.unit : '';
+    const show = i => { at = i; tip.hidden = false; tip.textContent = `${dmyy(s[i].date)}: ${nf(s[i].v, F.d)}${u}${avg ? `, μέσος όρος ${nf(s[i].t, F.d)}` : ''}`; $('.cur', svg).setAttribute('d', `M${P[i][0]} 8V${H - 26}`); const half = tip.offsetWidth / 2; tip.style.left = Math.min(Math.max(P[i][0], half), W - half) + 'px'; };
     const hide = () => { tip.hidden = true; $('.cur', svg).setAttribute('d', ''); };
     box.onpointermove = box.onpointerdown = ev => { const x = ev.clientX - box.getBoundingClientRect().left; show(P.reduce((b, p, i) => Math.abs(p[0] - x) < Math.abs(P[b][0] - x) ? i : b, 0)); };
     box.onpointerleave = hide; box.onblur = hide; box.onfocus = () => show(at);
     box.onkeydown = ev => { const k = { ArrowLeft: -1, ArrowRight: 1 }[ev.key]; if (k) { ev.preventDefault(); show(Math.min(Math.max(at + k, 0), s.length - 1)); } };
   }
 }
+function weighSheet() {
+  const last = series('measures', 'weight').at(-1);
+  return `<h2 id="sheetTitle">Βάρος σήμερα</h2><form id="weighForm" novalidate><div class="nums one">${stepper('w', 'Κιλά', last ? nf(last.v, 1) : '')}</div><p class="err" id="wErr" role="alert"></p><button class="main wide">Αποθήκευση</button></form><button type="button" class="text mid" data-add="measures">Θέλω να γράψω και λίπος ή μέση</button>`;
+}
+async function saveWeight() {
+  const v = parse($('#w').value), F = T.measures.fields[0], m = S.measures.filter(q => q.date === today()).at(-1);
+  if (!(v >= F.min && v <= F.max)) return $('#wErr').textContent = `Γράψε αριθμό από ${F.min} ως ${F.max}, π.χ. 72,5.`;
+  if (await save('measures', m?.id || 'm' + Date.now().toString(36), { ...m, date: today(), weight: v })) { metric.measures = 'weight'; closeSheet(); renderMeasure(); toast('Αποθηκεύτηκε.'); }
+}
 function recSheet(list, id) {
   const m = S[list].find(q => q.id === id), t = T[list];
   return `<h2 id="sheetTitle">${m ? 'Διόρθωση' : 'Νέα ' + t.title}</h2><form id="recForm" data-list="${list}" data-id="${esc(id || '')}" novalidate>
 <label class="f">Ημερομηνία<input id="r_date" type="date" max="${today()}" value="${esc(m?.date || today())}"></label><div class="grid2">${t.fields.map(f => `<label class="f">${esc(f.name)}${f.unit ? ` (${f.unit})` : ''}<input id="r_${f.k}" inputmode="decimal" autocomplete="off" value="${typeof m?.[f.k] === 'number' ? nf(m[f.k], 2).replace(/\./g, '') : ''}">${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`).join('')}</div>
-<p class="small">${list === 'labs' ? 'Συμπλήρωσε όσα γράφει το χαρτί της ανάλυσης.' : 'Συμπλήρωσε όσα δείχνει η ζυγαριά.'} Τα υπόλοιπα άφησέ τα κενά.</p><p class="err" id="recErr" role="alert"></p><button class="main">Αποθήκευση</button></form>`;
+<p class="small">${list === 'labs' ? 'Συμπλήρωσε όσα γράφει το χαρτί της ανάλυσης.' : 'Συμπλήρωσε όσα δείχνει η ζυγαριά.'} Τα υπόλοιπα άφησέ τα κενά.</p><p class="err" id="recErr" role="alert"></p><button class="main wide">Αποθήκευση</button>${m ? `<button type="button" class="text mid" data-del="${list}:${esc(m.id)}">Σβήσε την εγγραφή</button>` : ''}</form>`;
 }
 async function saveRec(f) {
   const list = f.dataset.list, err = $('#recErr'), date = $('#r_date').value, out = { date }; let any = 0;
@@ -223,9 +396,9 @@ async function saveRec(f) {
     out[q.k] = v; any++;
   }
   if (!any) return err.textContent = 'Γράψε τουλάχιστον μία τιμή.';
-  if (out.muscle && out.weight && out.muscle >= out.weight) return err.textContent = 'Η μυϊκή μάζα δεν μπορεί να είναι ίση με το βάρος ή μεγαλύτερη. Μήπως η ζυγαριά τη δίνει σε ποσοστό;';
+  if (out.muscle && out.weight && out.muscle >= out.weight) return err.textContent = 'Η μυϊκή μάζα δεν μπορεί να είναι ίση με το βάρος ή μεγαλύτερη. Αν η ζυγαριά δίνει ποσοστό, γράψε το στο «Σκελετικοί μύες».';
   const id = f.dataset.id || 'm' + Date.now().toString(36);
-  if (await save(list, id, out)) { closeSheet(); toast('Αποθηκεύτηκε.'); }
+  if (await save(list, id, out)) { closeSheet(); renderMeasure(); toast('Αποθηκεύτηκε.'); }
 }
 
 // ---------- Tab 3: food ----------
@@ -269,91 +442,150 @@ function shopping(P, t) {
   return AISLES.map((name, a) => ({ name, items: Object.entries(sum).filter(([id]) => SHOP[id][1] === a).map(([id, w]) => { const [n, , pc, pn, dry] = SHOP[id]; const c = pc && Math.ceil(w / pc - .15); return { id, n, q: ['167747', '168156'].includes(id) ? `περίπου ${c}, για ${g(w)} χυμό` : a === 7 ? g(w) : g(w) + (dry ? ' στραγγισμένα' : '') + (id === '172183' ? `, από ${c} αυγά` : pc ? c > 1 ? `, περίπου ${c} ${pn}` : `, περίπου 1${pn.startsWith('κουτιά') ? pn.replace('κουτιά', ' κουτί') : pn === 'πίτες' ? ' πίτα' : ''}` : '') }; }).sort((x, y) => x.n.localeCompare(y.n, 'el')) })).filter(q => q.items.length);
 }
 const inGoals = t => ({ kcal: Math.abs(t.kcal / GOAL.kcal - 1) <= .07, p: t.p >= GOAL.pmin && t.p <= GOAL.pmax, sat: t.satp < GOAL.sat, fib: t.fib >= GOAL.fib });
-const bar = (name, v, txt, ok, max) => `<div class="goal ${ok ? 'ok' : 'off'}"><span>${name}</span><b>${txt}</b><i><u style="width:${Math.min(100, v / max * 100)}%"></u></i><small>${ok ? 'μέσα στον στόχο' : 'έξω από τον στόχο'}</small></div>`;
+const goal = (name, txt, ok) => `<div class="goal ${ok ? 'ok' : 'off'}"><span>${name}</span><b>${txt}</b><small>${ok ? 'μέσα στον στόχο' : 'έξω από τον στόχο'}</small></div>`;
 function goals(t) {
   const ok = inGoals(t);
-  return `<div class="goals">${bar('Θερμίδες', t.kcal, nf(t.kcal), ok.kcal, GOAL.kcal * 1.15)}${bar('Πρωτεΐνη', t.p, nf(t.p) + ' γρ.', ok.p, 190)}${bar('Κορεσμένα λιπαρά', t.satp, nf(t.satp, 1) + '%', ok.sat, 10)}${bar('Φυτικές ίνες', t.fib, nf(t.fib) + ' γρ.', ok.fib, 60)}</div>`;
+  return `<div class="goals">${goal('Θερμίδες', nf(t.kcal), ok.kcal)}${goal('Πρωτεΐνη', nf(t.p) + ' γρ.', ok.p)}${goal('Κορεσμένα λιπαρά', nf(t.satp, 1) + '%', ok.sat)}${goal('Φυτικές ίνες', nf(t.fib) + ' γρ.', ok.fib)}</div>`;
 }
-function mealRow(P, i, slot) {
+// What was eaten: one tick for each meal, one for the extras, and anything else with its calories
+const ateOn = date => S.state['ate-' + date] || {};
+function eaten(P, i, a) {
+  const t = { kcal: 0, p: 0 };
+  for (const k in t) { for (const slot of 'blds') if (a[slot]) t[k] += R[potOf(P, i, slot)?.id]?.n[k] || 0; if (a.x) for (const x of F.menu[i].x) t[k] += F.extras[x].n[k]; for (const o of a.other || []) t[k] += o[k] || 0; }
+  return t;
+}
+const eatBar = (name, v, max, u = '') => `<div class="eat"><p><span>${name}</span><span><b>${nf(v)}</b> από ${nf(max)}${u}</span></p><i><u style="width:${Math.min(100, v / max * 100)}%"></u></i></div>`;
+const tickBtn = (slot, on, name, did = 'Το έφαγα') => `<button type="button" class="tick" data-eat="${slot}" aria-pressed="${!!on}" aria-label="${did}: ${esc(name)}">${TICK}</button>`;
+function mealRow(P, i, slot, a) {
   const p = potOf(P, i, slot); if (!p) return '';
   const r = R[p.id], u = p.uses.find(q => q.i === i && q.slot === slot), main = 'ld'.includes(slot);
-  const note = !main ? (u.age > r.keeps_days || (u.age && r.keeps_days > 5) ? 'από την κατάψυξη' : u.age ? 'έτοιμο από ' + WDacc[p.cook % 7] : `${r.minutes} λεπτά`) : u.age > r.keeps_days ? 'από την κατάψυξη' : u.age ? `έτοιμο από ${WDacc[p.cook % 7]}${r.rice && u.age > 1 ? ', το ρύζι από την κατάψυξη' : ''}` : r.type === 'quick' ? `${r.minutes} λεπτά` : 'μαγειρεύεται την ίδια μέρα';
-  return `<li class="meal"><button type="button" class="open" data-recipe="${p.id}" data-pot="${esc(p.key)}"><small>${SLOT[slot]}${slot === 'l' && i % 7 < 5 ? ' στη δουλειά' : ''}</small><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες · ${nf(r.n.p)} γρ. πρωτεΐνη · ${note}</span></button><button type="button" class="text" data-swap="${esc(p.key)}" aria-label="Άλλαξε: ${esc(r.name)}">Άλλαξε</button></li>`;
+  const note = !main ? (u.age > r.keeps_days || (u.age && r.keeps_days > 5) ? 'από την κατάψυξη' : u.age ? 'έτοιμο από ' + WDacc[p.cook % 7] : `${r.minutes} λεπτά`) : u.age > r.keeps_days ? 'από την κατάψυξη' : u.age ? `έτοιμο από ${WDacc[p.cook % 7]}${r.rice && u.age > 1 ? ', το ρύζι από την κατάψυξη' : ''}` : r.type === 'quick' ? `${r.minutes} λεπτά` : 'φρέσκο';
+  return `<li class="meal">${a ? tickBtn(slot, a[slot], SLOT[slot]) : ''}<button type="button" class="open" data-recipe="${p.id}" data-pot="${esc(p.key)}"><small>${SLOT[slot]}${slot === 'l' && i % 7 < 5 ? ' στη δουλειά' : ''}, ${note}</small><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη</span></button><button type="button" class="text" data-swap="${esc(p.key)}" aria-label="Άλλαξε: ${esc(r.name)}">Άλλαξε</button></li>`;
 }
 const cooksOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'ld'.includes(p.uses[0].slot) && (i % 7 === 2 || i % 7 === 6));
 const prepsOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'bs'.includes(p.uses[0].slot) && p.uses.some(u => u.age)); // breakfasts and snacks made ahead
 const WHEN = { b: ' πρωί', l: ' μεσημέρι', d: ' βράδυ', s: ' σνακ' };
-const potCard = (p, on) => { const r = R[p.id]; return `<button type="button" class="open pot" data-recipe="${p.id}" data-pot="${esc(p.key)}"><b>${esc(r.name)}</b><span>${portions(p)} μερίδες · ${r.active_minutes ? `${r.active_minutes} λεπτά στην κουζίνα από ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span><span>Για: ${[...p.uses].sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(on, u.age)) + WHEN[u.slot]).join(', ')}</span>${'ld'.includes(p.uses[0].slot) && p.uses.some(u => u.age > r.keeps_days) ? '<span class="up">2 μερίδες πάνε στην κατάψυξη</span>' : r.keeps_days > 5 ? '<span class="up">Μπαίνει στην κατάψυξη</span>' : ''}</button>`; };
-const cookView = (cooks, preps, title, on) => `<section class="tint"><div class="wrap"><h2>${title}</h2>${cooks.length ? `<div class="cook">${cooks.map(p => potCard(p, on)).join('')}</div>` : ''}${preps.length ? `<h3>${cooks.length ? 'Ετοίμασε και για' : 'Για'} πρωινό και σνακ</h3><div class="cook preps">${preps.map(p => potCard(p, on)).join('')}</div>` : ''}</div></section>`;
-function menuView(P) {
-  const i = day ?? Math.max(0, todayIdx()), t = dayTotal(P, i), m = F.menu[i], thaw = [...'ld'].map(q => potOf(P, (i + 1) % 14, q)).filter((p, k) => p.uses.find(u => u.i === (i + 1) % 14 && u.slot === 'ld'[k]).age > R[p.id].keeps_days), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = q => addDays(early() ? START : addDays(today(), -todayIdx()), q);
-  const cooked = addDays(date(i), -mod(i - from, 14)); // the Sunday or Wednesday that feeds the chosen day
-  const xs = Object.entries(m.x.reduce((a, x) => (a[x] = (a[x] || 0) + 1, a), {}));
-  const week = w => `<div class="wk"><span>Εβδομάδα ${w + 1}</span>${WD.map((n, k) => { const q = w * 7 + k; return `<button type="button" data-mday="${q}" aria-pressed="${q === i}" class="${q === todayIdx() ? 'now' : ''}${k === 2 || k === 6 ? ' ck' : ''}" aria-label="${n}, εβδομάδα ${w + 1}${q === todayIdx() ? ', σήμερα' : ''}">${n.slice(0, 2)}</button>`; }).join('')}</div>`;
-  return `<section class="wrap"><div class="weeks">${week(0)}${week(1)}</div><p class="small">Οι μέρες με την κατσαρόλα από κάτω είναι οι μέρες που μαγειρεύεις.</p>
-${early() ? `<p class="note">Το μενού ξεκινά <b>Δευτέρα ${dmy(START)}</b>. Ψωνίζεις και μαγειρεύεις πρώτη φορά την <b>Κυριακή ${dmy(addDays(START, -1))}</b>, και τρως από αυτά ήδη το ίδιο βράδυ.</p>` : ''}</section>
-<section class="wrap cols wide"><div><h2>${WD[i % 7]} ${dmy(date(i))}${i === todayIdx() ? ', σήμερα' : ''}</h2><ul class="meals">${[...'blsd'].map(q => mealRow(P, i, q)).join('')}</ul>${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο ${thaw.map(p => esc(R[p.id].name)).join(' και ')}.</p>` : ''}<h3>Μαζί με αυτά</h3><ul class="xs">${xs.map(([x, n]) => `<li>${esc(F.extras[x].name)}${n > 1 ? `, ${n} φορές` : ''}</li>`).join('')}</ul></div>
-<div><h2>Η μέρα σε νούμερα</h2>${goals(t)}<p class="small">Ανά άτομο, χωρίς το αλάτι που προσθέτεις εσύ.</p></div></section>
-${cooks.length || preps.length ? cookView(cooks, preps, i === todayIdx() ? `Σήμερα ${verb[1]}` : `${verb[0]} ${WDacc[i % 7]} ${dmy(date(i))}`, date(i)) : ''}${from === i ? '' : cookView(cooksOf(P, from), prepsOf(P, from), `${cooked < START ? 'Πρώτο μαγείρεμα' : 'Μαγείρεμα'}: ${WD[from % 7]} ${dmy(cooked)}`, cooked)}`;
+const potCard = (p, on) => { const r = R[p.id]; return `<li><button type="button" class="open pot" data-recipe="${p.id}" data-pot="${esc(p.key)}"><b>${esc(r.name)}</b><span>${portions(p)} μερίδες, ${r.active_minutes ? `${r.active_minutes} λεπτά στην κουζίνα από ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span><span>Για: ${[...p.uses].sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(on, u.age)) + WHEN[u.slot]).join(', ')}</span>${'ld'.includes(p.uses[0].slot) && p.uses.some(u => u.age > r.keeps_days) ? '<span class="up">2 μερίδες πάνε στην κατάψυξη</span>' : r.keeps_days > 5 ? '<span class="up">Μπαίνει στην κατάψυξη</span>' : ''}</button><button type="button" class="btn" data-cookstart="${p.id}" data-pot="${esc(p.key)}" aria-label="Βήμα βήμα: ${esc(r.name)}">${'ld'.includes(p.uses[0].slot) ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'}</button></li>`; };
+const cookView = (cooks, preps, title, on) => `<section class="wrap cooking"><h2>${title}</h2>${cooks.length ? `<ul class="group cook">${cooks.map(p => potCard(p, on)).join('')}</ul>` : ''}${preps.length ? `<h3>${cooks.length ? 'Ετοίμασε και για' : 'Για'} πρωινό και σνακ</h3><ul class="group cook preps">${preps.map(p => potCard(p, on)).join('')}</ul>` : ''}</section>`;
+const dateOf = q => addDays(early() ? START : addDays(today(), -todayIdx()), q); // the date of a menu day in the two weeks we are in
+const dayNow = () => day ?? Math.max(0, todayIdx());
+function menuTop(P) {
+  const i = dayNow(), t = dayTotal(P, i), date = dateOf(i), now = eaten(P, i, ateOn(date));
+  return `<h1>${WD[i % 7]} ${dmy(date)}${date === today() ? ', σήμερα' : ''}</h1>${early() || date > today() ? `<p class="lead">${nf(t.kcal)} θερμίδες και ${nf(t.p)} γρ. πρωτεΐνη το άτομο.</p>` : `<div class="eats">${eatBar('Θερμίδες', now.kcal, t.kcal)}${eatBar('Πρωτεΐνη', now.p, t.p, ' γρ.')}</div>`}`;
 }
+function menuView(P) {
+  const i = dayNow(), t = dayTotal(P, i), m = F.menu[i], thaw = [...'ld'].map(q => potOf(P, (i + 1) % 14, q)).filter((p, k) => p.uses.find(u => u.i === (i + 1) % 14 && u.slot === 'ld'[k]).age > R[p.id].keeps_days), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = dateOf(i);
+  const cooked = addDays(date, -mod(i - from, 14)); // the Sunday or Wednesday that feeds the chosen day
+  const xs = Object.entries(m.x.reduce((a, x) => (a[x] = (a[x] || 0) + 1, a), {})), a = early() || date > today() ? null : ateOn(date);
+  const cell = q => { const k = q % 7, ck = k === 2 || k === 6; return `<button type="button" data-mday="${q}" aria-pressed="${q === i}" class="${q === todayIdx() ? 'now' : ''}${ck ? ' ck' : ''}" aria-label="${WD[k]} ${dmy(dateOf(q))}${q === todayIdx() ? ', σήμερα' : ''}${ck ? ', μέρα μαγειρέματος' : ''}">${day0(dateOf(q)).getDate()}</button>`; };
+  return `<section class="wrap"><div class="cal" role="group" aria-label="Διάλεξε μέρα">${WD.map(n => `<span aria-hidden="true">${n.slice(0, 2)}</span>`).join('')}${Array.from({ length: 14 }, (_, q) => cell(q)).join('')}</div><p class="small mid"><i class="pan"></i>μέρα που μαγειρεύεις</p>
+${early() ? `<p class="note">Το μενού ξεκινά <b>Δευτέρα ${dmy(START)}</b>. Ψωνίζεις και μαγειρεύεις πρώτη φορά την <b>Κυριακή ${dmy(addDays(START, -1))}</b>, και τρως από αυτά ήδη το ίδιο βράδυ.</p>` : ''}</section>
+<section class="wrap cols wide"><div><h2>${a ? 'Τι έφαγα' : 'Τι τρώω'}</h2><ul class="group meals">${[...'blsd'].map(q => mealRow(P, i, q, a)).join('')}<li class="meal">${a ? tickBtn('x', a.x, 'Μαζί με αυτά') : ''}<div class="open xs"><small>Μαζί με αυτά, μέσα στη μέρα</small>${xs.map(([x, n]) => `<span>${esc(F.extras[x].name)}${n > 1 ? `, ${n} φορές` : ''}</span>`).join('')}</div></li><li class="meal">${a ? tickBtn('cr', a.cr, 'Κρεατίνη', 'Την πήρα') : ''}<div class="open"><small>Κάθε μέρα, όποια ώρα σε βολεύει</small><b>Κρεατίνη</b><span>3 με 5 γρ., σε νερό ή γιαούρτι</span></div></li>${(a?.other || []).map((o, k) => `<li class="meal"><span class="tick on">${TICK}</span><div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες${o.p ? `, ${nf(o.p)} γρ. πρωτεΐνη` : ''}</span></div><button type="button" class="text" data-otherdel="${k}" aria-label="Σβήσε: ${esc(o.t || 'Εκτός μενού')}">Σβήσε</button></li>`).join('')}</ul>${a ? '<button type="button" class="btn wide" data-other>Έφαγα κάτι άλλο</button>' : ''}${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο ${thaw.map(p => esc(R[p.id].name)).join(' και ')}.</p>` : ''}</div>
+<div><h2>Όλη η μέρα</h2>${goals(t)}<p class="small">Αν φας όλο το μενού. Ανά άτομο, χωρίς το αλάτι που προσθέτεις εσύ.</p></div></section>
+${cooks.length || preps.length ? cookView(cooks, preps, i === todayIdx() ? `Σήμερα ${verb[1]}` : `${verb[0]} ${WDacc[i % 7]} ${dmy(date)}`, date) : ''}${from === i ? '' : cookView(cooksOf(P, from), prepsOf(P, from), `${cooked < START ? 'Πρώτο μαγείρεμα' : 'Μαγείρεμα'}: ${WD[from % 7]} ${dmy(cooked)}`, cooked)}`;
+}
+async function setAte(patch) { const k = 'ate-' + dateOf(dayNow()), a = { ...(S.state[k] || {}), ...patch }; const saved = save('state', k, a); keep(renderFood); return saved; }
+const OTHER = [['Σνακ ή γλυκό', 250], ['Φαστ φουντ', 800], ['Εστιατόριο', 1300]];
+const otherSheet = () => `<h2 id="sheetTitle">Έφαγα κάτι άλλο</h2><p class="sub">Διάλεξε περίπου πόσο ήταν.</p><div class="group">${OTHER.map(([t, v]) => `<button type="button" class="open line" data-otheradd="${t}:${v}"><b>${t}</b><span>περίπου ${nf(v)} θερμίδες</span></button>`).join('')}</div>
+<form id="otherForm" novalidate><h3>Ή γράψε το εσύ</h3><label class="f">Τι ήταν<input id="oName" maxlength="60" autocomplete="off"></label><div class="grid2"><label class="f">Θερμίδες<input id="oKcal" inputmode="numeric" autocomplete="off"></label><label class="f">Πρωτεΐνη (γρ.), αν την ξέρεις<input id="oP" inputmode="numeric" autocomplete="off"></label></div><p class="err" id="oErr" role="alert"></p><button class="main wide">Πρόσθεσέ το</button></form>`;
+async function addOther(t, kcal, p) { const other = [...(ateOn(dateOf(dayNow())).other || []), { t, kcal, ...(p ? { p } : {}) }]; closeSheet(); if (await setAte({ other })) toast('Μπήκε στη μέρα.'); }
+function saveOther() {
+  const v = parse($('#oKcal').value), p = parse($('#oP').value), err = t => { $('#oErr').textContent = t; };
+  if (!(v >= 1 && v <= 5000)) return err('Θερμίδες: γράψε αριθμό από 1 ως 5.000, π.χ. 400.');
+  if (p !== null && !(p >= 0 && p <= 300)) return err('Πρωτεΐνη: γράψε αριθμό από 0 ως 300, ή άφησέ το κενό.');
+  addOther($('#oName').value.trim(), v, p);
+}
+const shopOf = P => { const order = [...TRIPS].sort((a, b) => tripDate(a) < tripDate(b) ? -1 : 1), t = order.find(q => q.cook === shopSel) || order[0], date = tripDate(t), done = S.state['shop-' + date]?.done || {}, list = shopping(P, t), all = list.flatMap(q => q.items), n = all.filter(q => done[q.id]).length; return { order, t, date, done, list, all, n }; };
+const shopTop = P => { const { n, all, t, date } = shopOf(P); return `<h1>Λίστα αγορών</h1><p class="lead">${WD[t.cook % 7]} ${dmy(date)}</p><div class="eats"><div class="eat"><p><span>Στο καλάθι</span><span><b>${n}</b> από ${all.length}</span></p><i><u style="width:${n / all.length * 100}%"></u></i></div></div>`; };
 function shopView(P) {
-  const order = [...TRIPS].sort((a, b) => tripDate(a) < tripDate(b) ? -1 : 1), t = order.find(q => q.cook === shopSel) || order[0], date = tripDate(t), done = S.state['shop-' + date]?.done || {}, list = shopping(P, t), all = list.flatMap(q => q.items), n = all.filter(q => done[q.id]).length;
-  return `<section class="wrap"><div class="seg trips" role="group" aria-label="Ποια αγορά">${order.map(q => `<button type="button" data-trip="${q.cook}" aria-pressed="${q === t}">${WD[q.cook % 7]} ${dmy(tripDate(q))}</button>`).join('')}</div>
-<h2>Λίστα αγορών</h2><p>Για το μαγείρεμα της ${t.cook % 7 === 6 ? 'Κυριακής' : 'Τετάρτης'} ${dmy(date)} και όσα τρώτε από ${WD[t.days[0] % 7]} ως ${WD[t.days.at(-1) % 7]}, μαζί με το πρωινό της ${t.cook % 7 === 6 ? 'Τετάρτης' : 'Κυριακής'}, για ${PEOPLE} άτομα. <b>${n} από ${all.length}</b> στο καλάθι.</p>
-<div class="aisles">${list.map(a => `<div><h3>${esc(a.name)}</h3><ul class="shop">${a.items.map(q => `<li><label><input type="checkbox" id="c_${q.id}" data-shop="${date}:${q.id}" ${done[q.id] ? 'checked' : ''}><span><b>${esc(q.n)}</b> ${esc(q.q)}</span></label></li>`).join('')}</ul></div>`).join('')}</div>
-<button type="button" class="text" id="copyList">Αντιγραφή της λίστας</button></section>`;
+  const { order, t, date, done, list } = shopOf(P);
+  return `<section class="wrap"><div class="pills trips" role="group" aria-label="Ποια αγορά">${order.map(q => `<button type="button" data-trip="${q.cook}" aria-pressed="${q === t}">${WD[q.cook % 7]} ${dmy(tripDate(q))}</button>`).join('')}</div>
+<p>Για το μαγείρεμα της ${t.cook % 7 === 6 ? 'Κυριακής' : 'Τετάρτης'} ${dmy(date)} και όσα τρώτε από ${WD[t.days[0] % 7]} ως ${WD[t.days.at(-1) % 7]}, μαζί με το πρωινό της ${t.cook % 7 === 6 ? 'Τετάρτης' : 'Κυριακής'}, για ${PEOPLE} άτομα.</p>
+<div class="aisles">${list.map(a => `<div><h3>${esc(a.name)}</h3><ul class="group shop">${a.items.map(q => `<li><label><input type="checkbox" id="c_${q.id}" data-shop="${date}:${q.id}" ${done[q.id] ? 'checked' : ''}><span><b>${esc(q.n)}</b> ${esc(q.q)}</span></label></li>`).join('')}</ul></div>`).join('')}</div>
+<button type="button" class="btn wide" id="copyList">Αντιγραφή της λίστας</button></section>`;
 }
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const recCard = r => `<li><button type="button" class="open" data-recipe="${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες · ${nf(r.n.p)} γρ. πρωτεΐνη · ${nf(r.n.sat, 1)} γρ. κορεσμένα</span><span>${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span></button></li>`;
+const recCard = r => `<li><button type="button" class="open" data-recipe="${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη, ${nf(r.n.sat, 1)} γρ. κορεσμένα</span><span>${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span></button></li>`;
 const recList = () => { const q = plain(find.trim()), l = F.recipes.filter(r => q ? plain(r.name + ' ' + r.ingredients.map(i => i.gr).join(' ')).includes(q) : r.type === kind); return l.length ? l.map(recCard).join('') : '<li class="empty">Καμία συνταγή με αυτό. Δοκίμασε ένα υλικό, π.χ. «ρεβίθια».</li>'; };
-const recView = () => `<section class="wrap"><h2>${F.recipes.length} συνταγές</h2><label class="f">Ψάξε με όνομα ή υλικό<input id="find" type="search" value="${esc(find)}" autocomplete="off"></label><div class="seg" role="group" aria-label="Είδος">${Object.entries(TYPE).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${!find && k === kind}">${v}</button>`).join('')}</div><ul class="recipes" id="recList">${recList()}</ul></section>`;
-const pmid = (t, id) => link(t, 'https://pubmed.ncbi.nlm.nih.gov/' + id + '/');
-const whyView = () => `<section class="wrap cols"><div><h2>Οι στόχοι της ημέρας</h2><ul class="rules"><li><b>Περίπου ${nf(GOAL.kcal)} θερμίδες.</b> Λίγο κάτω από όσες υπολογίζω ότι καις, ώστε να φεύγει λίπος χωρίς να πέφτει πολύ το βάρος. Βγήκε από την εξίσωση ${pmid('Mifflin 1990', 2305711)}, και η προσαρμογή για την άσκηση είναι δική μου εκτίμηση.</li><li><b>130–175 γρ. πρωτεΐνη.</b> Για μυϊκή μάζα προτείνονται 1,4 ως 2 γρ. ανά κιλό βάρους (${pmid('Jäger 2017', 28642676)}). Πάνω από περίπου 1,6 δεν φάνηκε επιπλέον κέρδος (${pmid('Morton 2018', 28698222)}).</li><li><b>Κορεσμένα λιπαρά κάτω από 7%</b> των θερμίδων. Είναι το λίπος που έχουν το βούτυρο, το τυρί και το λιπαρό κρέας. Το 7% είναι το αυστηρό όριο των ευρωπαϊκών οδηγιών, για όσους έχουν υψηλή χοληστερίνη (${link('ESC/EAS 2019', 'https://academic.oup.com/eurheartj/article/41/1/111/5556353')}).</li><li><b>Τουλάχιστον 30 γρ. φυτικές ίνες.</b> Οι ίδιες οδηγίες λένε 25 ως 40 γρ. τη μέρα.</li></ul>
-<h3>Διόρθωσέ το με τη ζυγαριά</h3><p>Αν μετά από 3 εβδομάδες έχεις χάσει πάνω από 1 κιλό, πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα. Αν έχεις πάρει πάνω από 1 κιλό, βγάλε το ψωμί με ταχίνι ή τη σοκολάτα. Είναι δικός μου πρακτικός κανόνας, όχι από μελέτη.</p>
-<h3>Ξεκίνα σιγά με τα όσπρια</h3><p>Το μενού έχει περίπου 50 γρ. ίνες τη μέρα. Αν τρως λίγα όσπρια τώρα, βάλε τη μισή ποσότητα την πρώτη εβδομάδα και πίνε νερό, αλλιώς μπορεί να φουσκώνεις. ${link('MedlinePlus, ίνες', 'https://medlineplus.gov/ency/article/002470.htm')}</p></div>
-<div><h2>Τι κατεβάζει την LDL με φαγητό</h2><p>Η LDL είναι η «κακή» χοληστερίνη: όταν είναι πολλή, μαζεύεται στις αρτηρίες (${link('MedlinePlus', 'https://medlineplus.gov/ldlthebadcholesterol.html')}). Αυτά είναι μέσα στο μενού. Το mg/dL είναι η μονάδα που γράφει το χαρτί της ανάλυσης.</p><ul class="why"><li><b>Βρώμη:</b> περίπου 7 mg/dL λιγότερο με 3,5 γρ. τη μέρα από β-γλυκάνη, την ίνα της βρώμης. ${pmid('Ho 2016', 27724985)}. Μια μερίδα του μενού έχει περίπου τη μισή (δική μου εκτίμηση), άρα περίμενε λιγότερο.</li><li><b>Όσπρια, μία μερίδα τη μέρα:</b> περίπου 6,5 mg/dL λιγότερο. ${pmid('Ha 2014', 24710915)}</li><li><b>Μια χούφτα ανάλατοι ξηροί καρποί:</b> περίπου 5 mg/dL λιγότερο. ${pmid('Del Gobbo 2015', 26561616)}</li><li><b>Ελαιόλαδο αντί για βούτυρο.</b> ${pmid('Schwingshackl 2018', 30006369)}</li></ul><p>Τα νούμερα είναι μέσοι όροι και δεν προστίθενται το ένα πάνω στο άλλο.</p>
-<h3>Τι την ανεβάζει και τι όχι</h3><ul class="why"><li><b>Βούτυρο, λιπαρά τυριά, αλλαντικά, λιπαρό κρέας.</b> Στο μενού το κρέας είναι άπαχο. ${link('ESC/EAS 2019', 'https://academic.oup.com/eurheartj/article/41/1/111/5556353')}</li><li><b>Λάδι καρύδας:</b> περίπου 10 mg/dL παραπάνω από άλλα φυτικά λάδια. ${pmid('Neelakantan 2020', 31928080)}</li><li><b>Αυγά:</b> οι μελέτες διαφωνούν. Όταν μαζεύτηκαν πολλές δοκιμές μαζί, τα αυγά ανέβασαν την LDL (${pmid('Li 2020', 32635569)}), ενώ με λίγα κορεσμένα 2 τη μέρα δεν την ανέβασαν (${pmid('Carter 2025', 40339906)}, με χρηματοδότηση από τον κλάδο των αυγών). Γι’ αυτό οι συνταγές έχουν λίγους κρόκους και περισσότερα ασπράδια.</li><li><b>Η πρωτεΐνη σε σκόνη (whey)</b> δεν άλλαξε σημαντικά την LDL. ${pmid('Zhang 2016', 27026427)}</li></ul></div></section>
-<section class="tint"><div class="wrap cols"><div><h2>Στο ψυγείο και στην κατάψυξη</h2><ul class="rules"><li><b>Μαγειρεμένο φαγητό:</b> 3 μέρες στο ψυγείο. Ό,τι είναι για αργότερα πάει στην κατάψυξη. ${link('Cleveland Clinic', 'https://health.clevelandclinic.org/how-long-are-leftovers-good-for')}</li><li><b>Ρύζι:</b> κρύωσέ το μέσα σε 1 ώρα και φάε το ως την επόμενη μέρα. Τις άλλες μερίδες βάλ’ τες στην κατάψυξη. ${link('gov.uk', 'https://www.gov.uk/government/publications/home-food-fact-checker/home-food-fact-checker')}</li><li><b>Ζέσταμα:</b> μία φορά, μέχρι να αχνίζει παντού. ${link('gov.uk', 'https://www.gov.uk/government/publications/home-food-fact-checker/home-food-fact-checker')}</li></ul></div>
-<div><h2>Πώς βγήκαν τα νούμερα</h2><p>Κάθε υλικό έχει τα θρεπτικά του από τη βάση του αμερικανικού υπουργείου γεωργίας (${link('USDA FoodData Central', 'https://fdc.nal.usda.gov/')}). Όπου η βάση δεν έχει το ίδιο προϊόν, πήρα το πιο κοντινό: η light φέτα μετριέται σαν κανονική και τα ανάμεικτα μούρα σαν φράουλες. Τα προϊόντα που αγοράζεις διαφέρουν λίγο. Τα λεπτά στην κουζίνα είναι δική μου εκτίμηση για 4 μερίδες: για 6 ή 8 υπολόγισε λίγο παραπάνω. Διάλεξε κονσέρβες χωρίς αλάτι και ανάλατους ξηρούς καρπούς.</p><p>Η σελίδα δεν αντικαθιστά τον γιατρό σου. Ρώτησέ τον πριν πάρεις οποιοδήποτε συμπλήρωμα για τη χοληστερίνη.</p></div></div></section>`;
+const recView = () => `<section class="wrap"><label class="f">Ψάξε με όνομα ή υλικό<input id="find" type="search" value="${esc(find)}" autocomplete="off"></label><div class="pills" role="group" aria-label="Είδος">${Object.entries(TYPE).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${!find && k === kind}">${v}</button>`).join('')}</div><ul class="group recipes" id="recList">${recList()}</ul></section>`;
+const tipsView = () => `<section class="wrap cols"><div><h2>Οι στόχοι της ημέρας</h2><ul class="group rules"><li><b>Περίπου ${nf(GOAL.kcal)}</b> θερμίδες</li><li><b>130–175 γρ.</b> πρωτεΐνη</li><li><b>Κάτω από 7%</b> των θερμίδων από κορεσμένα λιπαρά</li><li><b>Τουλάχιστον 30 γρ.</b> φυτικές ίνες</li></ul>
+<h3>Κάθε 3 εβδομάδες</h3><p>Αν έχασες πάνω από 1 κιλό, πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα. Αν πήρες πάνω από 1 κιλό, βγάλε το ψωμί με ταχίνι ή τη σοκολάτα. Τις πρώτες 6 εβδομάδες με κρεατίνη, μόνο αν πήρες πάνω από 2. Σου το λένε και οι Μετρήσεις.</p>
+<h3>Την πρώτη εβδομάδα</h3><p>Αν δεν τρως συχνά όσπρια, βάλε τη μισή ποσότητα και πίνε νερό.</p></div>
+<div><h2>Στο ψυγείο και στην κατάψυξη</h2><ul class="group rules"><li><b>Μαγειρεμένο φαγητό:</b> 3 μέρες στο ψυγείο. Ό,τι είναι για αργότερα πάει στην κατάψυξη.</li><li><b>Ρύζι:</b> κρύωσέ το μέσα σε 1 ώρα και φάε το ως την επόμενη μέρα. Τις άλλες μερίδες βάλ’ τες στην κατάψυξη.</li><li><b>Ζέσταμα:</b> μία φορά, μέχρι να αχνίζει παντού.</li></ul>
+<h3>Κρεατίνη</h3><ul class="group rules"><li><b>3 με 5 γρ. κάθε μέρα,</b> και τις μέρες χωρίς γυμναστήριο, σε νερό ή γιαούρτι.</li><li><b>Ποια:</b> σκέτη μονοϋδρική κρεατίνη. Τα 300 γρ. φτάνουν για 2 με 3 μήνες.</li><li><b>Πριν ξεκινήσεις:</b> κάνε ανάλυση αίματος, μαζί με την κρεατινίνη (δείχνει πώς δουλεύουν τα νεφρά), και πες στον γιατρό σου ότι θα παίρνεις κρεατίνη. Αν έχεις πρόβλημα στα νεφρά ή παίρνεις φάρμακα, περίμενε να σου πει ναι.</li><li><b>Τον πρώτο μήνα</b> η ζυγαριά ανεβαίνει περίπου 1 κιλό. Είναι νερό, όχι λίπος.</li></ul>
+<h3>Στα ψώνια</h3><p>Κονσέρβες χωρίς αλάτι και ανάλατοι ξηροί καρποί. Κανένα άλλο συμπλήρωμα πριν ρωτήσεις τον γιατρό σου.</p></div></section>`;
 function renderFood() {
   const el = $('#diatrofi');
   if (!F) { el.innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Φορτώνω το μενού…</p></div></header>'; return; }
-  const P = pots(), i = Math.max(0, todayIdx()), lunch = R[potOf(P, i, 'l').id], dinner = R[potOf(P, i, 'd').id];
-  el.innerHTML = `<header class="band food"><div class="wrap"><h1>Διατροφή</h1><p class="lead">${early() ? `Δύο εβδομάδες φαγητό με μαγείρεμα Κυριακή και Τετάρτη. Ξεκινά ${dmy(START)}.` : `Σήμερα: <b>${esc(lunch.name)}</b> το μεσημέρι και <b>${esc(dinner.name)}</b> το βράδυ.`}</p>
-<div class="seg on" role="group" aria-label="Μέρος της διατροφής">${[['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['why', 'Γιατί έτσι']].map(([k, v]) => `<button type="button" data-food="${k}" aria-pressed="${foodView === k}">${v}</button>`).join('')}</div></div></header>${{ menu: menuView, shop: shopView, recipes: recView, why: whyView }[foodView](P)}`;
+  const P = pots();
+  el.innerHTML = `<header class="band"><div class="wrap">${seg('food', foodView, [['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['tips', 'Οδηγίες']], 'Μέρος της διατροφής')}${{ menu: menuTop, shop: shopTop, recipes: () => `<h1>${F.recipes.length} συνταγές</h1><p class="lead">Όλες εύκολες, με λίγα κορεσμένα λιπαρά.</p>`, tips: () => '<h1>Οδηγίες</h1><p class="lead">Οι στόχοι σου, πώς φυλάς το φαγητό και η κρεατίνη.</p>' }[foodView](P)}</div></header>${{ menu: menuView, shop: shopView, recipes: recView, tips: tipsView }[foodView](P)}`;
 }
+const ingName = (i, k) => `${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${eggs(i.g * k / 50)})` : ''}`;
+const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : r.keeps_days === 1 ? 'ως την επόμενη μέρα στο ψυγείο' : r.keeps_days + ' μέρες στο ψυγείο'}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.`;
 function recipeSheet(id, key) {
   const r = R[id], p = key && pots()[key], n = p ? portions(p) : r.portions, k = n / r.portions;
-  return `<h2 id="sheetTitle">${esc(r.name)}</h2><p class="sub">${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'} · ${n} μερίδες${p ? ' για το μενού' : ''}</p>
+  return `<h2 id="sheetTitle">${esc(r.name)}</h2><p class="sub">${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}, ${n} μερίδες${p ? ' για το μενού' : ''}</p>
+<button type="button" class="main wide" data-cookstart="${id}" data-pot="${esc(key || '')}">${r.type === 'batch' || r.type === 'quick' ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'} βήμα βήμα</button>
 <dl class="nut"><div><dt>Θερμίδες</dt><dd>${nf(r.n.kcal)}</dd></div><div><dt>Πρωτεΐνη</dt><dd>${nf(r.n.p)} γρ.</dd></div><div><dt>Κορεσμένα</dt><dd>${nf(r.n.sat, 1)} γρ.</dd></div><div><dt>Ίνες</dt><dd>${nf(r.n.fib)} γρ.</dd></div></dl><p class="small">Ανά μερίδα.</p>
-<h3>Υλικά για ${n} μερίδες</h3><ul class="ing">${r.ingredients.map(i => `<li><span>${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${eggs(i.g * k / 50)})` : ''}</span><b>${g(i.g * k)}</b></li>`).join('')}</ul>
+<h3>Υλικά για ${n} μερίδες</h3><ul class="ing">${r.ingredients.map(i => `<li><span>${ingName(i, k)}</span><b>${g(i.g * k)}</b></li>`).join('')}</ul>
 ${k !== 1 ? `<p class="small">Τα υλικά είναι για ${n} μερίδες. Όσα νούμερα γράφουν τα βήματα (νερό, αυγά, βάζα, τάπερ) είναι για ${r.portions} μερίδες: βάλε αναλογικά.</p>` : ''}
 <h3>Εκτέλεση</h3><ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
 <p><a class="btn" href="https://www.youtube.com/watch?v=${r.video}" target="_blank" rel="noopener">Δες βίντεο στο YouTube</a></p><p class="small">${r.videoNote ? esc(r.videoNote) + ' ' : ''}Ποσότητες, βήματα και χρόνους κράτα από τη συνταγή.</p>
-<p><b>Για αλλαγή:</b> ${esc(r.tip)}</p><p><b>Γιατί είναι εδώ:</b> ${esc(r.why)}</p>
-<p class="small">Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : r.keeps_days === 1 ? 'ως την επόμενη μέρα στο ψυγείο' : r.keeps_days + ' μέρες στο ψυγείο'}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}. Αρχική συνταγή: ${link(r.source_name, r.source_url)}. Τι άλλαξε: ${esc(r.adapted)}</p>`;
+<p><b>Για αλλαγή:</b> ${esc(r.tip)}</p>
+<p class="small">${keeps(r)} Αρχική συνταγή: ${link(r.source_name, r.source_url)}.</p>`;
 }
 function swapSheet(key) {
   const P = pots(), p = P[key], now = R[p.id], list = F.recipes.filter(r => r.id !== p.id && fits(r, p, P)).map(r => { const Q = pots({ ...(S.state.menu?.swaps || {}), [key]: r.id }); return { ...r, good: p.uses.every(u => Object.values(inGoals(dayTotal(Q, u.i))).every(Boolean)) }; }).sort((a, b) => b.good - a.good || Math.abs(a.n.kcal - now.n.kcal) - Math.abs(b.n.kcal - now.n.kcal));
-  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρώτε σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="main" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
-<ul class="recipes one">${list.map(r => `<li><button type="button" class="open" data-setswap="${esc(key)}:${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες · ${nf(r.n.p)} γρ. πρωτεΐνη · ${r.active_minutes || r.minutes} λεπτά στην κουζίνα</span>${r.good ? '' : '<span class="off">Βγάζει τη μέρα έξω από τους στόχους</span>'}</button></li>`).join('')}</ul>`;
+  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρώτε σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="btn wide" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
+<ul class="group recipes one">${list.map(r => `<li><button type="button" class="open" data-setswap="${esc(key)}:${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη, ${r.active_minutes || r.minutes} λεπτά στην κουζίνα</span>${r.good ? '' : '<span class="off">Βγάζει τη μέρα έξω από τους στόχους</span>'}</button></li>`).join('')}</ul>`;
 }
 async function setSwap(v) {
   const at = v.lastIndexOf(':'), key = v.slice(0, at), id = v.slice(at + 1), old = S.state.menu || {}, swaps = { ...(old.swaps || {}) };
   id ? swaps[key] = id : delete swaps[key];
-  if (await save('state', 'menu', { swaps })) { closeSheet(); toast(id ? 'Άλλαξε το μενού και η λίστα αγορών.' : 'Γύρισε στο αρχικό.', () => save('state', 'menu', { swaps: old.swaps || {} })); }
+  if (await save('state', 'menu', { swaps })) { closeSheet(); renderFood(); toast(id ? 'Άλλαξε το μενού και η λίστα αγορών.' : 'Γύρισε στο αρχικό.', () => save('state', 'menu', { swaps: old.swaps || {} }).then(renderAll)); }
+}
+
+// ---------- Cooking: one step at a time ----------
+// state/cook: { r: the dish on screen, d: { dish: { key, step, have } }, timers: [{ r, s, text, end }], at }. Kept for 12 hours, because a phone may close the page
+const cook = () => { const c = S.state.cook; return c?.d?.[c.r] && R[c.r] && Date.now() - c.at < 432e5 ? c : null; };
+function setCook(c) { S.state.cook = { ...c, at: Date.now() }; if (S.ready) save('state', 'cook', S.state.cook); }
+const setDish = (r, patch) => { const c = S.state.cook; setCook({ ...c, r, d: { ...c.d, [r]: { ...c.d[r], ...patch } } }); };
+function startCook(r, key) {
+  bell(); const c = cook() || { d: {}, timers: [] };
+  if (!c.d[r]) c.d = { ...c.d, [r]: { key: key || '', step: 0, have: {} } };
+  setCook({ ...c, r }); showSheet('cook');
+}
+function endCook(r) { // the other dishes and their timers go on
+  const c = S.state.cook, d = { ...c.d }, timers = c.timers.filter(t => t.r !== r); delete d[r]; const left = Object.keys(d)[0];
+  if (left) { setCook({ ...c, r: left, d, timers }); showSheet('cook'); } else { delete S.state.cook; if (S.ready) save('state', 'cook', null); closeSheet(); }
+}
+const short = r => R[r].name.split(/ με | και |,| \(/)[0];
+const timesIn = s => [...s.matchAll(/(\d+)(?:[–-](\d+))? λεπτ(?:ά|ό)(?![α-ωά-ώ])/g)].map(m => ({ min: +m[1], text: m[0] }));
+function cookSheet() {
+  const c = cook(); if (!c) return ''; const r = R[c.r], { key, step: i, have } = c.d[c.r], p = pots()[key], q = p?.id === c.r ? p : null, n = q ? portions(q) : r.portions, k = n / r.portions, N = r.steps.length, names = Object.keys(c.d), got = r.ingredients.filter((_, j) => have[j]).length;
+  const list = `<ul class="shop">${r.ingredients.map((x, j) => `<li><label><input type="checkbox" data-have="${j}" ${have[j] ? 'checked' : ''}><span><b>${ingName(x, k)}</b> ${g(x.g * k)}</span></label></li>`).join('')}</ul>`;
+  const where = f => q ? q.uses.filter(f).sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + WHEN[u.slot]).join(', ') : '', cold = u => u.age > r.keeps_days || r.keeps_days > 5, fridge = where(u => u.age && !cold(u)), frozen = where(cold), eatNow = q?.uses.find(u => !u.age && !cold(u));
+  const view = i === 0 ? `<p class="small">Για ${n} μερίδες. <span id="got">${got}</span> από ${r.ingredients.length} έτοιμα.</p><div class="group">${list}</div>`
+    : i > N ? `<h3>Μοίρασέ το σε ${n} μερίδες</h3><div class="group say">${q ? `${eatNow ? `<p><b>Για σήμερα${WHEN[eatNow.slot]}:</b> ${PEOPLE} μερίδες.</p>` : ''}${fridge ? `<p><b>Στο ψυγείο:</b> ${fridge}.</p>` : ''}${frozen ? `<p><b>Στην κατάψυξη:</b> ${frozen}.</p>` : ''}${r.rice && q.uses.some(u => u.age > 1 && !cold(u)) ? '<p><b>Το ρύζι</b> για μετά την επόμενη μέρα πάει στην κατάψυξη.</p>' : ''}` : ''}<p>${keeps(r)}</p></div>`
+    : `<p class="stp">${esc(r.steps[i - 1])}</p>${k !== 1 ? `<p class="small">Όσα νούμερα γράφει το βήμα (νερό, αυγά, τάπερ) είναι για ${r.portions} μερίδες. Μαγειρεύεις ${n}: βάλε αναλογικά.</p>` : ''}${timesIn(r.steps[i - 1]).map((t, j) => c.timers.some(z => z.r === c.r && z.s === i && z.j === j) ? '' : `<button type="button" class="btn wide" data-timer="${j}">Χρονόμετρο: ${t.text}</button>`).join('')}`;
+  return `<header class="band">${names.length > 1 ? seg('dish', c.r, names.map(z => [z, short(z)]), 'Τι μαγειρεύεις') : ''}<p class="day">${esc(r.name)}</p><h2 id="sheetTitle">${i === 0 ? 'Μάζεψε τα υλικά' : i > N ? 'Έτοιμο' : `Βήμα ${i} από ${N}`}</h2><div class="dots" aria-hidden="true">${r.steps.map((_, j) => `<i${j < i ? ' class="y"' : ''}></i>`).join('')}</div></header>
+<div class="pad">${c.timers.map((t, j) => `<div class="tm"><b data-end="${t.end}" data-done="Τέλος"></b><span>${t.r === c.r ? 'Βήμα' : esc(short(t.r)) + ', βήμα'} ${t.s}<small>${t.text}</small></span><button type="button" data-tmore="${j}" aria-label="Ένα λεπτό ακόμη">+1′</button><button type="button" data-tstop="${j}" aria-label="Κλείσε το χρονόμετρο">${TICK}</button></div>`).join('')}${view}
+${i > 0 && i <= N ? `<details class="ings"><summary>Υλικά</summary>${list}</details>` : ''}${i === 0 ? `<p class="small">${navigator.wakeLock ? 'Η οθόνη μένει αναμμένη όσο μαγειρεύεις, για να ακούς τα χρονόμετρα.' : 'Αυτή η συσκευή μπορεί να σβήνει την οθόνη, και τότε τα χρονόμετρα δεν ακούγονται.'}</p>` : ''}</div>
+<div class="nav2">${i ? `<button type="button" class="btn" data-step="${i - 1}">Πίσω</button>` : ''}<button type="button" class="main" ${i > N ? 'data-cookend' : `data-step="${i + 1}"`}>${i === 0 ? 'Ξεκίνα' : i === N ? 'Τελείωσα' : i > N ? 'Κλείσε τη συνταγή' : 'Επόμενο βήμα'}</button></div>`;
 }
 
 // ---------- Sheet ----------
 const sheet = $('#sheet'); let open = null;
 function showSheet(type, a, b) {
-  const html = { ex: exSheet, rec: recSheet, recipe: recipeSheet, swap: swapSheet }[type](a, b); open = [type, a, b];
-  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${html}`;
-  if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
+  calmExercise(); open = [type, a, b];
+  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet }[type](a, b)}`;
+  sheet.className = 's-' + type; sheet.open ? $('.close').focus({ preventScroll: true }) : sheet.showModal();
+  sheet.scrollTop = 0; const s = $('.strip'), c = $('.strip [aria-current]'); if (c) s.scrollLeft = c.offsetLeft - (s.clientWidth - c.clientWidth) / 2; bar(); toButton();
 }
 function closeSheet() { sheet.close(); }
-sheet.addEventListener('close', () => { open = null; $('.sheet-in').innerHTML = ''; });
+sheet.addEventListener('close', () => { open = null; $('.sheet-in').innerHTML = ''; calmExercise(); document.body.append($('#toast')); bar(); });
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
+const sameCook = () => { const y = sheet.scrollTop; showSheet('cook'); sheet.scrollTop = y; };
 
 // ---------- Events ----------
 const tabs = ['programma', 'metriseis', 'diatrofi'];
@@ -361,32 +593,61 @@ const tab = () => tabs.includes(location.hash.slice(1)) ? location.hash.slice(1)
 function route() { for (const t of tabs) $('#' + t).hidden = t !== tab(); for (const a of $$('.tabs a')) a.dataset.tab === tab() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); drawCharts(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 const keep = fn => { const a = document.activeElement, id = a?.id, sel = a && [...(a.attributes || [])].find(q => q.name.startsWith('data-')); const y = scrollY; fn(); const q = id ? document.getElementById(id) : sel && document.querySelector(`[${sel.name}="${CSS.escape(sel.value)}"]`); if (q && q !== document.activeElement && !sheet.open) q.focus({ preventScroll: true }); scrollTo(0, y); };
-function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); }
+function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); renderLog(); bar(); }
+function bump(v) { // the − and + beside a number
+  const [id, dir] = v.split(':'), el = $('#' + id), e = EX[$('#log')?.dataset.ex], step = id === 'w' ? .1 : id === 'kg' ? e.hand ? 1 : 2.5 : e.unit === 's' ? 5 : 1;
+  el.value = nf(Math.max(id === 'rep' ? 1 : 0, (parse(el.value) || 0) + dir * step), 2); el.dispatchEvent(new Event('input', { bubbles: true }));
+}
 
 document.addEventListener('click', async e => {
+  if (newDay()) { e.preventDefault(); return toast('Άλλαξε η μέρα. Τώρα βλέπεις τη σημερινή.'); }
+  if (ticking) bell(); // after a reload the phone allows sound again only from a tap
+  if (e.target.matches('.num input')) return e.target.select(); // type over the old number
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (b.classList.contains('close')) return closeSheet();
-  if (b.id === 'toLog') { $('#logForm').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }); return; }
-  if (d.ex) return showSheet('ex', d.ex);
+  // exercise
+  if (d.bump) return bump(d.bump);
+  if ('how' in d) return $('#how').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
+  if (d.panel) { panel = panel === d.panel ? null : d.panel; renderLog(); if (panel === 'note') $('#note').focus(); return; }
+  if ('setedit' in d) { edit = d.setedit === '' ? null : +d.setedit; draft = null; return renderLog(); }
+  if ('setdel' in d) return delSet();
+  if ('extra' in d) { extra = true; return renderLog(); }
+  if (d.alt) return setAlt(d.alt);
+  if (d.rest) { if (!+d.rest) return endRest(); rest.end = Math.max(rest.end, Date.now()) + d.rest * 1000; return bar(); }
+  if (d.ex) { if (b.className === 'cd') { pickedDay = rest.day.id; renderTrain(); } return showSheet('ex', d.ex, d.info); }
   if (d.day) { pickedDay = d.day; return keep(renderTrain); }
   if (d.morning) { morning = d.morning; return keep(renderTrain); }
-  if (b.id === 'finish') {
-    const c = curDay(), old = S.state.training || null, next = DAYS[(DAYS.indexOf(c) + 1) % 4].id;
-    if (await save('state', 'training', { next, last: { day: c.id, date: today() } })) { pickedDay = null; renderAll(); toast(`Μπράβο. Επόμενη: ${DAYS.find(q => q.id === next).name}.`, () => save('state', 'training', old)); }
-    return;
-  }
-  if (b.id === 'logDel') { const l = S.logs.find(q => q.id === today() + '_' + $('#logForm').dataset.ex); if (l && await save('logs', l.id, null)) { closeSheet(); toast('Σβήστηκε.', () => save('logs', l.id, l)); } return; }
+  if (d.train) { trainView = d.train; keep(renderTrain); return d.to ? $('#' + d.to).scrollIntoView() : undefined; }
+  if ('finish' in d) return finish();
+  // measurements
+  if (d.measure) { measureView = d.measure; return keep(renderMeasure); }
+  if (d.range) { range = d.range; return keep(renderMeasure); }
+  if ('all' in d) { allRecs = true; return keep(renderMeasure); }
+  if ('weigh' in d) return showSheet('weigh');
   if (d.metric) { const [l, k] = d.metric.split(':'); metric[l] = k; return keep(renderMeasure); }
   if (d.add) return showSheet('rec', d.add, '');
   if (d.edit) { const [l, id] = d.edit.split(':'); return showSheet('rec', l, id); }
-  if (d.del) { const [l, id] = d.del.split(':'), m = S[l].find(q => q.id === id); if (m && await save(l, id, null)) toast('Σβήστηκε η εγγραφή της ' + dmyy(m.date) + '.', () => save(l, id, m)); return; }
+  if (d.del) { const [l, id] = d.del.split(':'), m = S[l].find(q => q.id === id); if (m && await save(l, id, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η εγγραφή της ' + dmyy(m.date) + '.', () => save(l, id, m).then(renderAll)); } return; }
+  // food
   if (d.food) { foodView = d.food; return keep(renderFood); }
   if (d.mday) { day = +d.mday; return keep(renderFood); }
   if (d.trip) { shopSel = +d.trip; return keep(renderFood); }
   if (d.kind) { kind = d.kind; find = ''; return keep(renderFood); }
   if (d.recipe) return showSheet('recipe', d.recipe, d.pot);
   if (d.swap) return showSheet('swap', d.swap);
-  if (d.setswap !== undefined) return setSwap(d.setswap);
+  if ('setswap' in d) return setSwap(d.setswap);
+  if (d.eat) return setAte({ [d.eat]: !ateOn(dateOf(dayNow()))[d.eat] });
+  if ('other' in d) return showSheet('other');
+  if (d.otheradd) { const [t, v] = d.otheradd.split(':'); return addOther(t, +v); }
+  if (d.otherdel) return setAte({ other: ateOn(dateOf(dayNow())).other.filter((_, k) => k !== +d.otherdel) });
+  // cooking
+  if (d.cookstart) return startCook(d.cookstart, d.pot);
+  if (d.dish) { setCook({ ...cook(), r: d.dish }); return showSheet('cook'); }
+  if (d.step) { setDish(cook().r, { step: +d.step }); return showSheet('cook'); }
+  if (d.timer) { bell(); const c = cook(), s = c.d[c.r].step, t = timesIn(R[c.r].steps[s - 1])[d.timer]; setCook({ ...c, timers: [...c.timers, { r: c.r, s, j: +d.timer, text: t.text, end: Date.now() + t.min * 6e4 }] }); return sameCook(); }
+  if (d.tmore) { const c = cook(); setCook({ ...c, timers: c.timers.map((t, j) => j === +d.tmore ? { ...t, end: Math.max(t.end, Date.now()) + 6e4 } : t) }); return sameCook(); }
+  if (d.tstop) { const c = cook(); setCook({ ...c, timers: c.timers.filter((_, j) => j !== +d.tstop) }); return sameCook(); }
+  if ('cookend' in d) return endCook(cook().r);
   if (b.id === 'backup') {
     if (!phone.count()) return toast('Δεν υπάρχουν ακόμη στοιχεία.');
     const file = phone.file();
@@ -395,27 +656,30 @@ document.addEventListener('click', async e => {
   }
   if (b.id === 'restore') return $('#restoreFile').click();
   if (b.id === 'copyList') {
-    const t = TRIPS.find(q => q.cook === shopSel) || [...TRIPS].sort((x, y) => tripDate(x) < tripDate(y) ? -1 : 1)[0];
-    try { await navigator.clipboard.writeText(shopping(pots(), t).map(a => a.name + '\n' + a.items.map(q => '- ' + q.n + ' ' + q.q).join('\n')).join('\n\n')); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
+    try { await navigator.clipboard.writeText(shopOf(pots()).list.map(a => a.name + '\n' + a.items.map(q => '- ' + q.n + ' ' + q.q).join('\n')).join('\n\n')); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
   }
 });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'logForm') saveLog(e.target); if (e.target.id === 'recForm') saveRec(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther })[e.target.id]?.(e.target); });
 document.addEventListener('change', async e => {
-  if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
-  const v = e.target.dataset?.shop; if (!v) return;
-  const [date, id] = v.split(':'), key = 'shop-' + date, done = { ...(S.state[key]?.done || {}) }; e.target.checked ? done[id] = true : delete done[id];
-  const old = S.state[key]; S.state[key] = { id: key, done }; // two quick taps must not overwrite each other
-  if (!await save('state', key, { done })) { S.state[key] = old; e.target.checked = !e.target.checked; }
+  if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(!n ? 'Τα είχες ήδη όλα.' : n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
+  const d = e.target.dataset || {};
+  if (d.have) { const c = cook(), have = { ...c.d[c.r].have, [d.have]: e.target.checked }; setDish(c.r, { have }); if ($('#got')) $('#got').textContent = Object.values(have).filter(Boolean).length; return; }
+  if (!d.shop) return;
+  const [date, id] = d.shop.split(':'), key = 'shop-' + date, done = { ...(S.state[key]?.done || {}) }; e.target.checked ? done[id] = true : delete done[id];
+  const saved = save('state', key, { done }); keep(renderFood); await saved;
 });
-document.addEventListener('input', e => { if (e.target.id === 'find') { find = e.target.value; $('#recList').innerHTML = recList(); for (const b of $$('[data-kind]')) b.setAttribute('aria-pressed', !find && b.dataset.kind === kind); } });
+document.addEventListener('input', e => {
+  if (e.target.id === 'kg' || e.target.id === 'rep') { const ex = $('#log').dataset.ex; draft = { ex, i: edit ?? nowSets(ex).length, kg: $('#kg')?.value, reps: $('#rep').value }; }
+  if (e.target.id === 'find') { find = e.target.value; $('#recList').innerHTML = recList(); for (const b of $$('[data-kind]')) b.setAttribute('aria-pressed', !find && b.dataset.kind === kind); }
+});
 const ro = new ResizeObserver(() => drawCharts()); ro.observe(document.body);
 
 // ---------- Start ----------
 async function start(back) {
   renderAll(); route(); connect();
-  try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); renderFood(); }
+  try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); renderFood(); bar(); }
   catch { $('#diatrofi').innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Δεν φόρτωσε το μενού. Άνοιξε ξανά τη σελίδα.</p></div></header>'; }
-  if (back?.open) { try { showSheet(...back.open); for (const [id, v] of back.vals || []) { const q = document.getElementById(id); if (q) q.value = v; } } catch { /* the entry is gone */ } }
+  if (back?.open) { try { showSheet(...back.open); for (const [id, v] of back.vals || []) { const q = document.getElementById(id); if (q) { q.value = v; q.dispatchEvent(new Event('input', { bubbles: true })); } } } catch { /* the entry is gone */ } }
 }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ open, vals: $$('.sheet-in input').map(q => [q.id, q.value]) }));

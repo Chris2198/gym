@@ -15,22 +15,23 @@ const query = (p, W = [], O, L) => ({
   }
 });
 const lists = p => p.split('/').pop();
+// a: what is here, b: the same record in the copy. What is here stays, what is missing comes in, and of two lists of sets the longer one stays
+const join = (a, b) => Array.isArray(a) ? (b.length > a.length ? b : a) : a && typeof a === 'object' ? { ...a, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, k in a ? join(a[k], v) : v])) } : a;
 const db = { collection: p => { p = lists(p); return { ...query(p), doc: id => ({ async set(v) { put({ ...all(), [p + '/' + id]: v }); }, async delete() { const a = all(); delete a[p + '/' + id]; put(a); } }) }; } };
 window.claude = {
   use: async n => n === 'db' ? db : n === 'user' ? { id: async () => 'me' } : null,
   backup: {
     file: () => new File([JSON.stringify({ app: KEY, data: all() })], `gymnastiki-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' }),
     count: () => Object.keys(all()).length,
-    async restore(file) { // adds to what is here, nothing is deleted
+    async restore(file) { // adds to what is here, nothing newer is lost
       const b = JSON.parse(await file.text()), good = b.app === KEY && b.data && Object.entries(b.data).every(([k, v]) => /^(logs|measures|labs|state)\/[\w\-]+$/.test(k) && v && typeof v === 'object');
       if (!good) throw new Error('not a backup');
-      put({ ...all(), ...b.data }); return Object.keys(b.data).length;
+      const here = all(), next = { ...here };
+      for (const [k, v] of Object.entries(b.data)) next[k] = !here[k] ? v : /^state\/(alt|cook)$/.test(k) ? here[k] : join(here[k], v); // those two are only for today
+      put(next); return Object.keys(next).filter(k => JSON.stringify(next[k]) !== JSON.stringify(here[k])).length;
     }
   }
 };
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-// The app stays open for days on a phone: redraw when it comes back on another day
-let seen = new Date().toDateString();
-document.addEventListener('visibilitychange', () => { const d = new Date().toDateString(); if (!document.hidden && d !== seen) { seen = d; fire(); } });
 }

@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <title>Γυμναστική και διατροφή</title>
 <meta name="robots" content="noindex">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Sofia+Sans:wght@400;600;700&display=swap">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-title" content="Γυμναστική">
-<meta name="theme-color" content="#414d22">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#414d22" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#2a3216" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="figures.css">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -25,6 +27,7 @@
 <main id="metriseis" class="view" hidden></main>
 <main id="diatrofi" class="view" hidden></main>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheet-in"></div></dialog>
+<div id="timer"></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="store.js"></script>
 <script src="figures.js"></script>
