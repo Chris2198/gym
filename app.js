@@ -147,7 +147,7 @@ const others = (d, slot) => (ALT[slot] || []).filter(q => !listOf(d).some(z => z
 const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const q = listOf(d).find(q => q.x[0] === ex); if (q) return q.x; } };
 const planText = ([ex, sets, lo, hi, o = {}]) => `${sets} × ${lo === hi ? lo : lo + '–' + hi}${EX[ex].unit === 's' ? '″' : ''}${o.side ? ' ' + o.side : ''}`;
 const barbell = ['bench', 'squat', 'thrust'];
-const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && !EX[ex].body && !p[4]?.body && l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]); };
+const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && !EX[ex].body && l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]); };
 function nextStep(ex) {
   const l = logsOf(ex)[0]; if (!topped(ex, l)) return null;
   const kg = Math.max(...l.sets.map(s => s.kg || 0));
@@ -159,8 +159,8 @@ function exRow({ slot, x }) {
   return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
 }
 function dayView(d) {
-  const t = training().last;
-  return `<section class="wrap"><ul class="group exs">${listOf(d).map(exRow).join('')}</ul>
+  const t = training().last, L = listOf(d), more = S.logs.filter(l => l.date === today() && l.day === d.id && EX[l.ex] && !L.some(q => q.x[0] === l.ex)); // done before another exercise took its place
+  return `<section class="wrap"><ul class="group exs">${L.map(exRow).join('')}</ul>${more.map(l => `<p class="small">Έκανες και: ${esc(EX[l.ex].name)}, ${esc(setsText(l, l.ex))}.</p>`).join('')}
   <div class="dayend"><button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>
   <button type="button" class="warn" data-train="rules" data-to="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/></svg><span><b>Πότε σταματάς</b>Αν μουδιάσει ή πονέσει το πόδι. Δες και πότε καλείς 112.</span>${GO}</button></div>
   ${t && isDate(t.date) ? `<p class="small mid">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === t.day)?.name)}, ${dmyy(t.date)}.</p>` : ''}</section>`;
@@ -174,7 +174,7 @@ function workView() {
 const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
   <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="btn" data-ex="walk" data-info="1">Πώς γίνεται το γρήγορο περπάτημα</button></div>
   <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, βάλε +2,5 kg στην μπάρα, ή το επόμενο βάρος στους αλτήρες και στα μηχανήματα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
-  <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
+  <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως. Αν ξανασυμβεί, πήγαινε στον γιατρό σου πριν ανεβάσεις τα κιλά.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
 function renderTrain() {
   const d = curDay(), next = training().next || DAYS[0].id;
   $('#programma').innerHTML = `<header class="band"><div class="wrap">${seg('train', trainView, [['day', 'Προπόνηση'], ['work', 'Στη δουλειά'], ['rules', 'Οδηγίες']], 'Μέρος του προγράμματος')}
@@ -198,7 +198,7 @@ function logView(ex) {
   const card = i => {
     const v = draft?.ex === ex && draft.i === i ? draft : edit === null ? suggest(ex, i) : sets[i], was = prev?.sets[i];
     return `<form class="card" id="logForm" novalidate><p class="nowt"><b>${edit === null ? `Σετ ${i + 1} από ${Math.max(n, i + 1)}` : `Διόρθωση στο σετ ${i + 1}`}</b><span>${was ? 'Τελευταία φορά ' + txt(was) : prev ? '' : 'Πρώτη φορά'}</span></p>
-${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${barbell.includes(ex) ? 'σήμερα +2,5 kg.' : 'βάλε το επόμενο βάρος.'}</p>` : ''}<div class="nums">${e.body || p[4]?.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
+${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${barbell.includes(ex) ? 'σήμερα +2,5 kg.' : 'βάλε το επόμενο βάρος.'}</p>` : ''}<div class="nums">${e.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
 <p class="err" id="logErr" role="alert"></p><button class="main wide" id="ok">${edit === null ? TICK + 'Έγινε' : 'Αποθήκευση'}</button>${edit === null ? '' : '<div class="acts"><button type="button" class="text" data-setdel>Σβήσε το σετ</button><button type="button" class="text" data-setedit="">Άκυρο</button></div>'}</form>`;
   };
   const rows = Array.from({ length: Math.max(sets.length, cur === null ? 0 : cur + 1) }, (_, i) => i === cur ? card(i) : `<button type="button" class="did" data-setedit="${i}" aria-label="Σετ ${i + 1}: ${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' κιλά, '}${nf(sets[i].reps)} ${u ? 'δευτερόλεπτα' : 'επαναλήψεις'}. Πάτησε για διόρθωση."><span>${i + 1}</span><b>${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' kg × '}${nf(sets[i].reps)}${u}</b><small>${prev?.sets[i] ? 'τελευταία φορά ' + txt(prev.sets[i]) : ''}</small>${TICK}</button>`).join('');
@@ -306,7 +306,7 @@ function summary() {
   const fatKg = m => m.weight * m.fat / 100, a = w[0], b = w.at(-1), df = fatKg(b) - fatKg(a), dl = (b.weight - fatKg(b)) - (a.weight - fatKg(a));
   return `<p>Από ${dmyy(a.date)}, κατά τη ζυγαριά: <b>${signed(df)} kg λίπος</b> και <b>${signed(dl)} kg όλα τα υπόλοιπα</b> (μύες, νερό, οστά).</p>`;
 }
-// What the numbers mean. Food changes only on the rule of «Οδηγίες»: more than 1 kg in 3 weeks.
+// What the numbers mean. Food changes only on the rule of «Οδηγίες»: more than 1 kg in 3 weeks, and for less food the waist has to grow too.
 // The pace is a straight line through the weighings of the last 4 weeks without the oddest one, and it has to hold whichever other is left out: one odd day decides nothing
 const less = l => l.map((_, i) => l.filter((_, j) => j !== i)), days = l => between(l[0].date, l.at(-1).date);
 function line(l) { // [kg in 3 weeks, how far the weighings are from the line]
@@ -325,17 +325,19 @@ function newCreatine() {
   const c = Object.keys(S.state).filter(k => k.startsWith('ate-') && S.state[k].cr).map(k => k.slice(4)).sort(), start = c.filter((d, i) => !i || between(c[i - 1], d) > 30).at(-1);
   return !!start && between(start, today()) <= 42;
 }
-function waistSays() {
+// gain: the weight went up. Then only a tape of the last 2 weeks counts, against the one about a month before it: what the waist did earlier says nothing about these kilos
+function waistSays(gain) {
   const s = series('measures', 'waist'), last = s.at(-1); if (!last) return ['none'];
-  const old = s.filter(p => between(p.date, last.date) >= 28), a = old.find(p => between(p.date, last.date) <= 100) || old.at(-1); if (!a) return ['few', last.v];
+  if (gain && between(last.date, today()) > 14) return ['old', last.date];
+  const old = s.filter(p => between(p.date, last.date) >= 28), a = (!gain && old.find(p => between(p.date, last.date) <= 100)) || old.at(-1); if (!a) return ['few', last.v];
   const d = last.v - a.v; return [d <= -2 ? 'down' : d >= 2 ? 'up' : 'same', d, between(a.date, last.date)];
 }
 function meaning() {
-  const [w, a, n] = weightSays(), [m, c, k] = waistSays(), three = 'σε 3 εβδομάδες', kg = v => nf(Math.abs(v), 1) + ' kg';
+  const [w, a, n] = weightSays(), [m, c, k] = waistSays(w === 'up'), three = 'σε 3 εβδομάδες', kg = v => nf(Math.abs(v), 1) + ' kg';
   const one = { none: '<b>Ξεκίνα με μια ζύγιση.</b> Δύο με τρεις φορές την εβδομάδα αρκούν, πρωί, πριν φας.', old: () => `Η τελευταία ζύγιση είναι από τις ${dmyy(a.date)}. Ζυγίσου ξανά, για να ξέρουμε πού βρίσκεσαι.`, few: () => `<b>Είναι νωρίς για συμπέρασμα.</b> Θέλω 4 εβδομάδες με 2 ή 3 ζυγίσεις την καθεμία. Τώρα έχεις ${a === 1 ? 'μία ζύγιση' : `${a} ζυγίσεις σε ${span(n)}`}.`,
-    same: () => `<b>Το βάρος μένει σταθερό.</b> Το φαγητό μένει όπως είναι.`, maybe: () => `<b>Το βάρος ίσως ${a < 0 ? 'πέφτει' : 'ανεβαίνει'}, αλλά δεν φαίνεται καθαρά ακόμη.</b> Συνέχισε τις ζυγίσεις. Το φαγητό μένει όπως είναι.`, down: () => `<b>Έχασες ${kg(a)} ${three}</b>, πιο γρήγορα από όσο θέλουμε. Πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα.`, up: () => `<b>Πήρες ${kg(a)} ${three}.</b> ${a <= 2 && newCreatine() ? 'Τις πρώτες εβδομάδες με κρεατίνη περίπου 1 κιλό είναι νερό, όχι λίπος. Το φαγητό μένει όπως είναι.' : 'Βγάλε από το μενού το ψωμί με ταχίνι ή τη σοκολάτα.'}` }[w];
-  const two = { none: 'Μέτρα και τη μέση με μεζούρα, μία φορά τον μήνα.', few: () => `Η μέση είναι ${nf(c, 1)} cm. Ξαναμέτρησέ τη σε έναν μήνα.`,
-    same: () => 'Η μέση μένει ίδια, με διαφορά κάτω από 2 cm.', down: () => `<b>Η μέση μίκρυνε ${nf(-c, 1)} cm</b> σε ${span(k)}.${w === 'same' ? ' Αυτό θέλουμε: φεύγει λίπος, όχι κιλά.' : ''}`, up: () => `<b>Η μέση μεγάλωσε ${nf(c, 1)} cm</b> σε ${span(k)}. Μέτρησέ τη ξανά σε 2 εβδομάδες, στο ίδιο σημείο.` }[m];
+    same: () => `<b>Το βάρος μένει σταθερό.</b> Το φαγητό μένει όπως είναι.`, maybe: () => `<b>Το βάρος ίσως ${a < 0 ? 'πέφτει' : 'ανεβαίνει'}, αλλά δεν φαίνεται καθαρά ακόμη.</b> Συνέχισε τις ζυγίσεις. Το φαγητό μένει όπως είναι.`, down: () => `<b>Έχασες ${kg(a)} ${three}</b>, πιο γρήγορα από όσο θέλουμε. Πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα.`, up: () => a <= 2 && newCreatine() ? `<b>Πήρες ${kg(a)} ${three}.</b> Τις πρώτες εβδομάδες με κρεατίνη περίπου 1 κιλό είναι νερό, όχι λίπος. Το φαγητό μένει όπως είναι.` : m === 'down' || m === 'same' ? `<b>Πήρες ${kg(a)} ${three}, αλλά η μέση δεν μεγάλωσε.</b> Το φαγητό μένει όπως είναι.` : `<b>Πήρες ${kg(a)} ${three}${m === 'up' ? ' και μεγάλωσε και η μέση' : ''}.</b> ${m === 'up' ? 'Βγάλε' : 'Αν μεγαλώνει και η μέση, βγάλε'} από το μενού το ψωμί με ταχίνι ή τη σοκολάτα.` }[w];
+  const two = { none: 'Μέτρα και τη μέση με μεζούρα, μία φορά τον μήνα.', few: () => `Η μέση είναι ${nf(c, 1)} cm. Ξαναμέτρησέ τη σε έναν μήνα.`, old: () => `Η τελευταία μέτρηση της μέσης είναι από τις ${dmyy(c)}. Μέτρησέ τη ξανά.`,
+    same: () => `Η μέση μένει ίδια, με διαφορά κάτω από 2 cm.${w === 'up' ? ' Μέτρησέ τη ξανά σε 2 εβδομάδες.' : ''}`, down: () => `<b>Η μέση μίκρυνε ${nf(-c, 1)} cm</b> σε ${span(k)}.${w === 'same' ? ' Αυτό θέλουμε: φεύγει λίπος, όχι κιλά.' : ''}`, up: () => `<b>Η μέση μεγάλωσε ${nf(c, 1)} cm</b> σε ${span(k)}. Μέτρησέ τη ξανά σε 2 εβδομάδες, στο ίδιο σημείο.` }[m];
   const say = q => typeof q === 'function' ? q() : q;
   return `<p>${say(one)}</p><p>${say(two)}</p>${summary()}`;
 }
@@ -423,9 +425,11 @@ const fits = (r, p, P) => {
   return kinds.includes(r.type) && p.uses.every(u => (u.age <= r.keeps_days || r.freezes) && !(u.slot === 'l' && u.i % 7 < 5 && !r.microwave_ok)) &&
     !Object.values(P).some(q => q !== p && q.id === r.id && q.uses.some(a => p.uses.some(b => a.i === b.i)));
 };
-function dayTotal(P, i) {
+// The dish of a meal: the one ticked as eaten, whatever the menu became later, otherwise the menu's. The first version wrote true instead of the dish
+const dishOf = (P, i, slot, a) => R[a?.[slot]] ? a[slot] : potOf(P, i, slot)?.id;
+function dayTotal(P, i, a) {
   const t = { kcal: 0, p: 0, sat: 0, fib: 0 };
-  for (const k in t) { for (const slot of 'blds') { const q = potOf(P, i, slot); if (q) t[k] += R[q.id].n[k]; } for (const x of F.menu[i].x) t[k] += F.extras[x].n[k]; }
+  for (const k in t) { for (const slot of 'blds') t[k] += R[dishOf(P, i, slot, a)]?.n[k] || 0; for (const x of F.menu[i].x) t[k] += F.extras[x].n[k]; }
   return { ...t, satp: t.sat * 900 / t.kcal };
 }
 const portions = p => p.uses.length * PEOPLE;
@@ -451,16 +455,16 @@ function goals(t) {
 const ateOn = date => S.state['ate-' + date] || {};
 function eaten(P, i, a) {
   const t = { kcal: 0, p: 0 };
-  for (const k in t) { for (const slot of 'blds') if (a[slot]) t[k] += R[potOf(P, i, slot)?.id]?.n[k] || 0; if (a.x) for (const x of F.menu[i].x) t[k] += F.extras[x].n[k]; for (const o of a.other || []) t[k] += o[k] || 0; }
+  for (const k in t) { for (const slot of 'blds') if (a[slot]) t[k] += R[dishOf(P, i, slot, a)]?.n[k] || 0; if (a.x) for (const x of F.menu[i].x) t[k] += F.extras[x].n[k]; for (const o of a.other || []) t[k] += o[k] || 0; }
   return t;
 }
 const eatBar = (name, v, max, u = '') => `<div class="eat"><p><span>${name}</span><span><b>${nf(v)}</b> από ${nf(max)}${u}</span></p><i><u style="width:${Math.min(100, v / max * 100)}%"></u></i></div>`;
 const tickBtn = (slot, on, name, did = 'Το έφαγα') => `<button type="button" class="tick" data-eat="${slot}" aria-pressed="${!!on}" aria-label="${did}: ${esc(name)}">${TICK}</button>`;
 function mealRow(P, i, slot, a) {
   const p = potOf(P, i, slot); if (!p) return '';
-  const r = R[p.id], u = p.uses.find(q => q.i === i && q.slot === slot), main = 'ld'.includes(slot);
+  const id = dishOf(P, i, slot, a), r = R[id], u = p.uses.find(q => q.i === i && q.slot === slot), main = 'ld'.includes(slot);
   const note = !main ? (u.age > r.keeps_days || (u.age && r.keeps_days > 5) ? 'από την κατάψυξη' : u.age ? 'έτοιμο από ' + WDacc[p.cook % 7] : `${r.minutes} λεπτά`) : u.age > r.keeps_days ? 'από την κατάψυξη' : u.age ? `έτοιμο από ${WDacc[p.cook % 7]}${r.rice && u.age > 1 ? ', το ρύζι από την κατάψυξη' : ''}` : r.type === 'quick' ? `${r.minutes} λεπτά` : 'φρέσκο';
-  return `<li class="meal">${a ? tickBtn(slot, a[slot], SLOT[slot]) : ''}<button type="button" class="open" data-recipe="${p.id}" data-pot="${esc(p.key)}"><small>${SLOT[slot]}${slot === 'l' && i % 7 < 5 ? ' στη δουλειά' : ''}, ${note}</small><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη</span></button><button type="button" class="text" data-swap="${esc(p.key)}" aria-label="Άλλαξε: ${esc(r.name)}">Άλλαξε</button></li>`;
+  return `<li class="meal">${a ? tickBtn(slot, a[slot], SLOT[slot]) : ''}<button type="button" class="open" data-recipe="${id}" data-pot="${esc(p.key)}"><small>${SLOT[slot]}${slot === 'l' && i % 7 < 5 ? ' στη δουλειά' : ''}, ${note}</small><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη</span></button>${a?.[slot] ? '' : `<button type="button" class="text" data-swap="${esc(p.key)}" aria-label="Άλλαξε: ${esc(r.name)}">Άλλαξε</button>`}</li>`;
 }
 const cooksOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'ld'.includes(p.uses[0].slot) && (i % 7 === 2 || i % 7 === 6));
 const prepsOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'bs'.includes(p.uses[0].slot) && p.uses.some(u => u.age)); // breakfasts and snacks made ahead
@@ -470,11 +474,11 @@ const cookView = (cooks, preps, title, on) => `<section class="wrap cooking"><h2
 const dateOf = q => addDays(early() ? START : addDays(today(), -todayIdx()), q); // the date of a menu day in the two weeks we are in
 const dayNow = () => day ?? Math.max(0, todayIdx());
 function menuTop(P) {
-  const i = dayNow(), t = dayTotal(P, i), date = dateOf(i), now = eaten(P, i, ateOn(date));
+  const i = dayNow(), date = dateOf(i), a = ateOn(date), t = dayTotal(P, i, a), now = eaten(P, i, a);
   return `<h1>${WD[i % 7]} ${dmy(date)}${date === today() ? ', σήμερα' : ''}</h1>${early() || date > today() ? `<p class="lead">${nf(t.kcal)} θερμίδες και ${nf(t.p)} γρ. πρωτεΐνη το άτομο.</p>` : `<div class="eats">${eatBar('Θερμίδες', now.kcal, t.kcal)}${eatBar('Πρωτεΐνη', now.p, t.p, ' γρ.')}</div>`}`;
 }
 function menuView(P) {
-  const i = dayNow(), t = dayTotal(P, i), m = F.menu[i], thaw = [...'ld'].map(q => potOf(P, (i + 1) % 14, q)).filter((p, k) => p.uses.find(u => u.i === (i + 1) % 14 && u.slot === 'ld'[k]).age > R[p.id].keeps_days), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = dateOf(i);
+  const i = dayNow(), t = dayTotal(P, i, ateOn(dateOf(i))), m = F.menu[i], thaw = [...'ld'].map(q => potOf(P, (i + 1) % 14, q)).filter((p, k) => p.uses.find(u => u.i === (i + 1) % 14 && u.slot === 'ld'[k]).age > R[p.id].keeps_days), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = dateOf(i);
   const cooked = addDays(date, -mod(i - from, 14)); // the Sunday or Wednesday that feeds the chosen day
   const xs = Object.entries(m.x.reduce((a, x) => (a[x] = (a[x] || 0) + 1, a), {})), a = early() || date > today() ? null : ateOn(date);
   const cell = q => { const k = q % 7, ck = k === 2 || k === 6; return `<button type="button" data-mday="${q}" aria-pressed="${q === i}" class="${q === todayIdx() ? 'now' : ''}${ck ? ' ck' : ''}" aria-label="${WD[k]} ${dmy(dateOf(q))}${q === todayIdx() ? ', σήμερα' : ''}${ck ? ', μέρα μαγειρέματος' : ''}">${day0(dateOf(q)).getDate()}</button>`; };
@@ -509,7 +513,7 @@ const recCard = r => `<li><button type="button" class="open" data-recipe="${r.id
 const recList = () => { const q = plain(find.trim()), l = F.recipes.filter(r => q ? plain(r.name + ' ' + r.ingredients.map(i => i.gr).join(' ')).includes(q) : r.type === kind); return l.length ? l.map(recCard).join('') : '<li class="empty">Καμία συνταγή με αυτό. Δοκίμασε ένα υλικό, π.χ. «ρεβίθια».</li>'; };
 const recView = () => `<section class="wrap"><label class="f">Ψάξε με όνομα ή υλικό<input id="find" type="search" value="${esc(find)}" autocomplete="off"></label><div class="pills" role="group" aria-label="Είδος">${Object.entries(TYPE).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${!find && k === kind}">${v}</button>`).join('')}</div><ul class="group recipes" id="recList">${recList()}</ul></section>`;
 const tipsView = () => `<section class="wrap cols"><div><h2>Οι στόχοι της ημέρας</h2><ul class="group rules"><li><b>Περίπου ${nf(GOAL.kcal)}</b> θερμίδες</li><li><b>130–175 γρ.</b> πρωτεΐνη</li><li><b>Κάτω από 7%</b> των θερμίδων από κορεσμένα λιπαρά</li><li><b>Τουλάχιστον 30 γρ.</b> φυτικές ίνες</li></ul>
-<h3>Κάθε 3 εβδομάδες</h3><p>Αν έχασες πάνω από 1 κιλό, πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα. Αν πήρες πάνω από 1 κιλό, βγάλε το ψωμί με ταχίνι ή τη σοκολάτα. Τις πρώτες 6 εβδομάδες με κρεατίνη, μόνο αν πήρες πάνω από 2. Σου το λένε και οι Μετρήσεις.</p>
+<h3>Κάθε 3 εβδομάδες</h3><p>Αν έχασες πάνω από 1 κιλό, πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα. Αν πήρες πάνω από 1 κιλό και μεγάλωσε και η μέση, βγάλε το ψωμί με ταχίνι ή τη σοκολάτα. Τις πρώτες 6 εβδομάδες με κρεατίνη, μόνο αν πήρες πάνω από 2. Σου το λένε και οι Μετρήσεις.</p>
 <h3>Την πρώτη εβδομάδα</h3><p>Αν δεν τρως συχνά όσπρια, βάλε τη μισή ποσότητα και πίνε νερό.</p></div>
 <div><h2>Στο ψυγείο και στην κατάψυξη</h2><ul class="group rules"><li><b>Μαγειρεμένο φαγητό:</b> 3 μέρες στο ψυγείο. Ό,τι είναι για αργότερα πάει στην κατάψυξη.</li><li><b>Ρύζι:</b> κρύωσέ το μέσα σε 1 ώρα και φάε το ως την επόμενη μέρα. Τις άλλες μερίδες βάλ’ τες στην κατάψυξη.</li><li><b>Ζέσταμα:</b> μία φορά, μέχρι να αχνίζει παντού.</li></ul>
 <h3>Κρεατίνη</h3><ul class="group rules"><li><b>3 με 5 γρ. κάθε μέρα,</b> και τις μέρες χωρίς γυμναστήριο, σε νερό ή γιαούρτι.</li><li><b>Ποια:</b> σκέτη μονοϋδρική κρεατίνη. Τα 300 γρ. φτάνουν για 2 με 3 μήνες.</li><li><b>Πριν ξεκινήσεις:</b> κάνε ανάλυση αίματος, μαζί με την κρεατινίνη (δείχνει πώς δουλεύουν τα νεφρά), και πες στον γιατρό σου ότι θα παίρνεις κρεατίνη. Αν έχεις πρόβλημα στα νεφρά ή παίρνεις φάρμακα, περίμενε να σου πει ναι.</li><li><b>Τον πρώτο μήνα</b> η ζυγαριά ανεβαίνει περίπου 1 κιλό. Είναι νερό, όχι λίπος.</li></ul>
@@ -535,8 +539,8 @@ ${k !== 1 ? `<p class="small">Τα υλικά είναι για ${n} μερίδ�
 <p class="small">${keeps(r)} Αρχική συνταγή: ${link(r.source_name, r.source_url)}.</p>`;
 }
 function swapSheet(key) {
-  const P = pots(), p = P[key], now = R[p.id], list = F.recipes.filter(r => r.id !== p.id && fits(r, p, P)).map(r => { const Q = pots({ ...(S.state.menu?.swaps || {}), [key]: r.id }); return { ...r, good: p.uses.every(u => Object.values(inGoals(dayTotal(Q, u.i))).every(Boolean)) }; }).sort((a, b) => b.good - a.good || Math.abs(a.n.kcal - now.n.kcal) - Math.abs(b.n.kcal - now.n.kcal));
-  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρώτε σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="btn wide" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
+  const P = pots(), p = P[key], now = R[p.id], list = F.recipes.filter(r => r.id !== p.id && fits(r, p, P)).map(r => { const Q = pots({ ...(S.state.menu?.swaps || {}), [key]: r.id }); return { ...r, good: p.uses.every(u => Object.values(inGoals(dayTotal(Q, u.i, ateOn(dateOf(u.i))))).every(Boolean)) }; }).sort((a, b) => b.good - a.good || Math.abs(a.n.kcal - now.n.kcal) - Math.abs(b.n.kcal - now.n.kcal));
+  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρώτε σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}${p.uses.some(u => R[ateOn(dateOf(u.i))[u.slot]]) ? 'Όσα σημείωσες ότι έφαγες μένουν όπως είναι. ' : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="btn wide" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
 <ul class="group recipes one">${list.map(r => `<li><button type="button" class="open" data-setswap="${esc(key)}:${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη, ${r.active_minutes || r.minutes} λεπτά στην κουζίνα</span>${r.good ? '' : '<span class="off">Βγάζει τη μέρα έξω από τους στόχους</span>'}</button></li>`).join('')}</ul>`;
 }
 async function setSwap(v) {
@@ -636,7 +640,7 @@ document.addEventListener('click', async e => {
   if (d.recipe) return showSheet('recipe', d.recipe, d.pot);
   if (d.swap) return showSheet('swap', d.swap);
   if ('setswap' in d) return setSwap(d.setswap);
-  if (d.eat) return setAte({ [d.eat]: !ateOn(dateOf(dayNow()))[d.eat] });
+  if (d.eat) return setAte({ [d.eat]: !ateOn(dateOf(dayNow()))[d.eat] && (potOf(pots(), dayNow(), d.eat)?.id || true) });
   if ('other' in d) return showSheet('other');
   if (d.otheradd) { const [t, v] = d.otheradd.split(':'); return addOther(t, +v); }
   if (d.otherdel) return setAte({ other: ateOn(dateOf(dayNow())).other.filter((_, k) => k !== +d.otherdel) });
