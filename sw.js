@@ -1,5 +1,5 @@
 // Opens without internet: every file of this version is kept on the phone, the fonts after the first visit.
-const V = 'df6ac1254f8a', FILES = ["./", "app.css", "app.js", "figures.css", "figures.js", "data/exercises.js", "data/shop.js", "data/food.json", "photos/calf.jpg", "photos/row.jpg", "photos/incline.jpg", "photos/fly.jpg", "photos/pulldown.jpg", "photos/midrow.jpg", "photos/cable.jpg", "store.js", "icon-180.png", "icon-512.png", "manifest.json", "index.html"];
+const V = 'e68a38bd68a7', FILES = ["./", "app.css", "app.js", "figures.css", "figures.js", "data/exercises.js", "data/shop.js", "data/food.json", "photos/calf.jpg", "photos/row.jpg", "photos/incline.jpg", "photos/fly.jpg", "photos/pulldown.jpg", "photos/midrow.jpg", "photos/cable.jpg", "store.js", "icon-180.png", "icon-512.png", "manifest.json", "index.html"];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== V && n !== 'fonts').map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

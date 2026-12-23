@@ -128,7 +128,7 @@ const FIG = (() => {
 
   const X = {
     bench: { v: 'side', vb: '30 28 270 196', kb: -1, eb: 1, hot: ['chest', 'tri'], flip: 1,
-      A: { sh: [118, 146], torso: -90, hN: [121, 86], fN: [218, 213] }, B: { sh: [118, 146], torso: -90, hN: [139, 129], fN: [218, 213] },
+      A: { sh: [118, 146], torso: -90, hN: [121, 84], fN: [218, 213] }, B: { sh: [118, 146], torso: -90, hN: [139, 129], fN: [218, 213] },
       eq: J => ({ back: box(84, 158, 112, 9, 4) + line([102, 166], [102, 220], 6) + line([180, 166], [180, 220], 6) + line([84, 90], [84, 220], 5), over: plate(J.handN, 21) }) },
     incline: { v: 'side', vb: '20 28 270 196', kb: -1, eb: 1, hot: ['chest', 'delt'], flip: 1,
       A: { hip: [132, 178], torso: -60, hN: [102, 126], fN: [196, 213] }, B: { hip: [132, 178], torso: -60, hN: [109, 94], fN: [196, 213] },
@@ -137,7 +137,7 @@ const FIG = (() => {
       A: { hip: [120, 142], torso: 48, hN: [178, 162], fN: [92, 210], ftN: 12 }, B: { hip: [120, 142], torso: 48, hN: [156, 129], fN: [92, 210], ftN: 12 },
       eq: J => ({ back: line([137, 154], [182, 112], 10, 'pad') + line([160, 134], [196, 220], 7) + line([196, 220], [120, 220], 6) + line([78, 216], [112, 222], 7) + line([96, 219], [J.handN[0] + 4, J.handN[1] + 2], 5) + line([J.handN[0], J.handN[1]], [J.handN[0] + 44, J.handN[1] - 9], 5) + plate([J.handN[0] + 42, J.handN[1] - 9], 19), over: disc(J.handN, 4, 'steel') }) },
     midrow: { v: 'side', kb: -1, eb: 1, hot: ['back', 'bi'],
-      A: { hip: [112, 166], torso: 4, hN: [173, 116], fN: [181, 188], ftN: -28 }, B: { hip: [112, 166], torso: -4, hN: [135, 128], fN: [181, 188], ftN: -28 },
+      A: { hip: [112, 166], torso: 4, hN: [178, 116], fN: [181, 188], ftN: -28 }, B: { hip: [112, 166], torso: -4, hN: [135, 128], fN: [181, 188], ftN: -28 },
       eq: J => ({ back: box(84, 178, 58, 9, 4) + line([112, 186], [112, 220], 6) + line([96, 220], [262, 220], 5) + stack(252, 30) + line([200, 176], [186, 212], 6) + cable([252, 130], J.handN), over: line([J.handN[0], J.handN[1] - 7], [J.handN[0], J.handN[1] + 7], 4, 'steel') }) },
     pulldown: { v: 'front', th: 18, hot: ['lat', 'bi'],
       A: { hip: [160, 160], hN: [198, 46], hF: [122, 46], fN: [180, 212], fF: [140, 212] }, B: { hip: [160, 160], hN: [198, 107], hF: [122, 107], fN: [180, 212], fF: [140, 212] },
@@ -173,7 +173,7 @@ const FIG = (() => {
       eq: J => ({ back: box(130, 48, 60, 13, 5, 'pad') + box(136, 78, 48, 34, 8, 'pad') + box(140, 20, 40, 24, 4), over: ['N', 'F'].map((s, i) => disc(at(J['H' + s], J['knee' + s], .82, i ? 14 : -14), 7, 'pad')).join('') }) },
     // the other choices, for when a machine is taken
     dbpress: { v: 'side', vb: '30 28 270 196', kb: -1, eb: 1, hot: ['chest', 'tri'], flip: 1,
-      A: { sh: [118, 146], torso: -90, hN: [139, 131], fN: [218, 213] }, B: { sh: [118, 146], torso: -90, hN: [121, 87], fN: [218, 213] },
+      A: { sh: [118, 146], torso: -90, hN: [139, 131], fN: [218, 213] }, B: { sh: [118, 146], torso: -90, hN: [121, 84], fN: [218, 213] },
       eq: J => ({ back: box(84, 158, 112, 9, 4) + line([102, 166], [102, 220], 6) + line([180, 166], [180, 220], 6), over: dbEnd(J.handN) }) },
     dbrow: { v: 'side', vb: '30 28 240 196', kbN: -1, kbF: -1, eb: 1, hot: ['back', 'bi'],
       A: { hip: [112, 122], torso: 80, head: 70, hN: { a: [0, 0] }, hF: [178, 170], fN: [98, 212], fF: { a: [4, -92] }, ftF: 180 }, B: { hip: [112, 122], torso: 80, head: 70, hN: { a: [-72, 4] }, hF: [178, 170], fN: [98, 212], fF: { a: [4, -92] }, ftF: 180 },

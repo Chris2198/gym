@@ -325,19 +325,19 @@ function newCreatine() {
   const c = Object.keys(S.state).filter(k => k.startsWith('ate-') && S.state[k].cr).map(k => k.slice(4)).sort(), start = c.filter((d, i) => !i || between(c[i - 1], d) > 30).at(-1);
   return !!start && between(start, today()) <= 42;
 }
-// gain: the weight went up. Then only a tape of the last 2 weeks counts, against the one about a month before it: what the waist did earlier says nothing about these kilos
+// gain: the weight went up. Then only a tape of the last 2 weeks counts, against the one nearest to 4 weeks before it, 2 at least: what the waist did earlier says nothing about these kilos
 function waistSays(gain) {
-  const s = series('measures', 'waist'), last = s.at(-1); if (!last) return ['none'];
+  const s = series('measures', 'waist'), last = s.at(-1), ago = p => between(p.date, last.date); if (!last) return ['none'];
   if (gain && between(last.date, today()) > 14) return ['old', last.date];
-  const old = s.filter(p => between(p.date, last.date) >= 28), a = (!gain && old.find(p => between(p.date, last.date) <= 100)) || old.at(-1); if (!a) return ['few', last.v];
-  const d = last.v - a.v; return [d <= -2 ? 'down' : d >= 2 ? 'up' : 'same', d, between(a.date, last.date)];
+  const old = s.filter(p => ago(p) >= (gain ? 14 : 28)), a = gain ? old.sort((p, q) => Math.abs(ago(p) - 28) - Math.abs(ago(q) - 28))[0] : old.find(p => ago(p) <= 100) || old.at(-1); if (!a) return ['few', last.v];
+  const d = last.v - a.v; return [d <= -2 ? 'down' : d >= 2 ? 'up' : 'same', d, ago(a)];
 }
 function meaning() {
   const [w, a, n] = weightSays(), [m, c, k] = waistSays(w === 'up'), three = 'σε 3 εβδομάδες', kg = v => nf(Math.abs(v), 1) + ' kg';
   const one = { none: '<b>Ξεκίνα με μια ζύγιση.</b> Δύο με τρεις φορές την εβδομάδα αρκούν, πρωί, πριν φας.', old: () => `Η τελευταία ζύγιση είναι από τις ${dmyy(a.date)}. Ζυγίσου ξανά, για να ξέρουμε πού βρίσκεσαι.`, few: () => `<b>Είναι νωρίς για συμπέρασμα.</b> Θέλω 4 εβδομάδες με 2 ή 3 ζυγίσεις την καθεμία. Τώρα έχεις ${a === 1 ? 'μία ζύγιση' : `${a} ζυγίσεις σε ${span(n)}`}.`,
     same: () => `<b>Το βάρος μένει σταθερό.</b> Το φαγητό μένει όπως είναι.`, maybe: () => `<b>Το βάρος ίσως ${a < 0 ? 'πέφτει' : 'ανεβαίνει'}, αλλά δεν φαίνεται καθαρά ακόμη.</b> Συνέχισε τις ζυγίσεις. Το φαγητό μένει όπως είναι.`, down: () => `<b>Έχασες ${kg(a)} ${three}</b>, πιο γρήγορα από όσο θέλουμε. Πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα.`, up: () => a <= 2 && newCreatine() ? `<b>Πήρες ${kg(a)} ${three}.</b> Τις πρώτες εβδομάδες με κρεατίνη περίπου 1 κιλό είναι νερό, όχι λίπος. Το φαγητό μένει όπως είναι.` : m === 'down' || m === 'same' ? `<b>Πήρες ${kg(a)} ${three}, αλλά η μέση δεν μεγάλωσε.</b> Το φαγητό μένει όπως είναι.` : `<b>Πήρες ${kg(a)} ${three}${m === 'up' ? ' και μεγάλωσε και η μέση' : ''}.</b> ${m === 'up' ? 'Βγάλε' : 'Αν μεγαλώνει και η μέση, βγάλε'} από το μενού το ψωμί με ταχίνι ή τη σοκολάτα.` }[w];
-  const two = { none: 'Μέτρα και τη μέση με μεζούρα, μία φορά τον μήνα.', few: () => `Η μέση είναι ${nf(c, 1)} cm. Ξαναμέτρησέ τη σε έναν μήνα.`, old: () => `Η τελευταία μέτρηση της μέσης είναι από τις ${dmyy(c)}. Μέτρησέ τη ξανά.`,
-    same: () => `Η μέση μένει ίδια, με διαφορά κάτω από 2 cm.${w === 'up' ? ' Μέτρησέ τη ξανά σε 2 εβδομάδες.' : ''}`, down: () => `<b>Η μέση μίκρυνε ${nf(-c, 1)} cm</b> σε ${span(k)}.${w === 'same' ? ' Αυτό θέλουμε: φεύγει λίπος, όχι κιλά.' : ''}`, up: () => `<b>Η μέση μεγάλωσε ${nf(c, 1)} cm</b> σε ${span(k)}. Μέτρησέ τη ξανά σε 2 εβδομάδες, στο ίδιο σημείο.` }[m];
+  const two = { none: 'Μέτρα και τη μέση με μεζούρα, μία φορά τον μήνα.', few: () => `Η μέση είναι ${nf(c, 1)} cm. Ξαναμέτρησέ τη σε ${w === 'up' ? '2 εβδομάδες' : 'έναν μήνα'}.`, old: () => `Η τελευταία μέτρηση της μέσης είναι από τις ${dmyy(c)}. Μέτρησέ την ξανά.`,
+    same: () => `Η μέση μένει ίδια, με διαφορά κάτω από 2 cm.${w === 'up' ? ' Μέτρησέ την ξανά σε 2 εβδομάδες.' : ''}`, down: () => `<b>Η μέση μίκρυνε ${nf(-c, 1)} cm</b> σε ${span(k)}.${w === 'same' ? ' Αυτό θέλουμε: φεύγει λίπος, όχι κιλά.' : ''}`, up: () => `<b>Η μέση μεγάλωσε ${nf(c, 1)} cm</b> σε ${span(k)}. Μέτρησέ την ξανά σε 2 εβδομάδες, στο ίδιο σημείο.` }[m];
   const say = q => typeof q === 'function' ? q() : q;
   return `<p>${say(one)}</p><p>${say(two)}</p>${summary()}`;
 }
@@ -526,8 +526,8 @@ function renderFood() {
 }
 const ingName = (i, k) => `${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${eggs(i.g * k / 50)})` : ''}`;
 const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : r.keeps_days === 1 ? 'ως την επόμενη μέρα στο ψυγείο' : r.keeps_days + ' μέρες στο ψυγείο'}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.`;
-function recipeSheet(id, key) {
-  const r = R[id], p = key && pots()[key], n = p ? portions(p) : r.portions, k = n / r.portions;
+function recipeSheet(id, key) { // the pot holds another dish if the menu changed after this one was eaten
+  const r = R[id], q = pots()[key], p = q?.id === id && q, n = p ? portions(p) : r.portions, k = n / r.portions;
   return `<h2 id="sheetTitle">${esc(r.name)}</h2><p class="sub">${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}, ${n} μερίδες${p ? ' για το μενού' : ''}</p>
 <button type="button" class="main wide" data-cookstart="${id}" data-pot="${esc(key || '')}">${r.type === 'batch' || r.type === 'quick' ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'} βήμα βήμα</button>
 <dl class="nut"><div><dt>Θερμίδες</dt><dd>${nf(r.n.kcal)}</dd></div><div><dt>Πρωτεΐνη</dt><dd>${nf(r.n.p)} γρ.</dd></div><div><dt>Κορεσμένα</dt><dd>${nf(r.n.sat, 1)} γρ.</dd></div><div><dt>Ίνες</dt><dd>${nf(r.n.fib)} γρ.</dd></div></dl><p class="small">Ανά μερίδα.</p>
