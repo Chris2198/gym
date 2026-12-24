@@ -53,7 +53,7 @@ async function connect() {
     }, () => { clearTimeout(slow); offline('Χάθηκε η σύνδεση με τα αποθηκευμένα στοιχεία. Κλείσε και άνοιξε ξανά τη σελίδα.'); S.ready = false; });
   };
   const mine = (name, docs) => docs.filter(d => !busy[name + '/' + d.id]).concat((name === 'state' ? Object.values(S.state) : S[name]).filter(d => busy[name + '/' + d.id]));
-  sub('logs', col('logs').where('date', '>=', addDays(today(), -400)).orderBy('date', 'desc').limit(1000), v => S.logs = mine('logs', v));
+  sub('logs', col('logs').where('date', '>=', addDays(today(), -400)).orderBy('date', 'desc').limit(1000), v => { S.logs = mine('logs', v); S.cut = v.length >= 1000 ? v.at(-1).date : null; }); // cut: the oldest day that came, when the limit left older ones out
   sub('measures', col('measures'), v => S.measures = byDate(mine('measures', v)));
   sub('labs', col('labs'), v => S.labs = byDate(mine('labs', v)));
   sub('state', col('state'), v => S.state = Object.fromEntries(mine('state', v).map(d => [d.id, d])));
@@ -107,7 +107,7 @@ function stayOn() {
 }
 // A phone keeps the page open for days: on another day it shows that day, and a tap made for the old screen does not count
 let opened = today();
-function newDay() { if (opened === today()) return false; opened = today(); pickedDay = day = shopSel = null; calmExercise(); renderAll(); return true; }
+function newDay() { if (opened === today()) return false; opened = today(); pickedDay = day = shopSel = progMonth = foodMonth = null; calmExercise(); renderAll(); return true; }
 document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); } });
 const stove = () => cook()?.timers || [];
 function tick() {
@@ -166,10 +166,11 @@ function dayView(d) {
   ${t && isDate(t.date) ? `<p class="small mid">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === t.day)?.name)}, ${dmyy(t.date)}.</p>` : ''}</section>`;
 }
 function workView() {
-  const m = MORNING[morning];
+  const m = MORNING[morning], on = actsOn(today()).some(a => a.k === 'work');
   return `<section class="wrap">${seg('morning', morning, Object.entries(MORNING).map(([k, v]) => [k, v.name]), 'Εκδοχή', '')}
   <p>${esc(m.rounds)}. 3 πρωινά την εβδομάδα τις πρώτες 2 εβδομάδες, μετά 4 με 5. Όταν γίνει εύκολο, κράτημα 8″ και μετά τρίτος γύρος.</p>
-  <ul class="tiles">${m.list.map(([ex, t]) => `<li><button type="button" class="tile" data-ex="${ex}" data-info="1">${still(ex, .9)}<b>${esc(EX[ex].name)}</b><span>${esc(t)}</span></button></li>`).join('')}</ul></section>`;
+  <ul class="tiles">${m.list.map(([ex, t]) => `<li><button type="button" class="tile" data-ex="${ex}" data-info="1">${still(ex, .9)}<b>${esc(EX[ex].name)}</b><span>${esc(t)}</span></button></li>`).join('')}</ul>
+  <button type="button" class="main wide done" data-workdone aria-pressed="${on}">${on ? TICK : ''}Έγινε σήμερα</button></section>`;
 }
 const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
   <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="btn" data-ex="walk" data-info="1">Πώς γίνεται το γρήγορο περπάτημα</button></div>
@@ -177,10 +178,10 @@ const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομ
   <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως. Αν ξανασυμβεί, πήγαινε στον γιατρό σου πριν ανεβάσεις τα κιλά.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
 function renderTrain() {
   const d = curDay(), next = training().next || DAYS[0].id;
-  $('#programma').innerHTML = `<header class="band"><div class="wrap">${seg('train', trainView, [['day', 'Προπόνηση'], ['work', 'Στη δουλειά'], ['rules', 'Οδηγίες']], 'Μέρος του προγράμματος')}
+  $('#programma').innerHTML = `<header class="band"><div class="wrap">${seg('train', trainView, [['day', 'Προπόνηση'], ['work', 'Δουλειά'], ['rules', 'Οδηγίες'], ['arxeio', 'Αρχείο']], 'Μέρος του προγράμματος')}
 ${trainView === 'day' ? `<div class="hero"><div><h1>${esc(d.name)}</h1><p class="lead">${esc(d.focus)}.${d.id === next ? '' : ' Επόμενη στη σειρά: ' + esc(DAYS.find(q => q.id === next).name) + '.'}</p>
   <div class="plates" role="group" aria-label="Διάλεξε προπόνηση">${DAYS.map(q => { const { n, k } = doneOf(q); return `<button type="button" class="pl ${q.id}" data-day="${q.id}" aria-pressed="${q.id === d.id}"${k ? ` aria-label="${esc(q.name)}, ${k} από ${n} σετ"` : ''} style="--f:${k / n}"><i>${k >= n ? TICK : ''}</i><span>${esc(q.name)}</span></button>`; }).join('')}</div></div>
-  <div class="pic">${live(listOf(d)[0].x[0])}</div></div>` : trainView === 'work' ? '<h1>Το πρωί στη δουλειά</h1><p class="lead">Κορμός και ισορροπία, χωρίς βάρη.</p>' : '<h1>Οδηγίες</h1><p class="lead">Πόσο συχνά, πόσο βαριά και πότε σταματάς.</p>'}</div></header>${{ day: dayView, work: workView, rules: rulesView }[trainView](d)}`;
+  <div class="pic">${live(listOf(d)[0].x[0])}</div></div>` : trainView === 'work' ? '<h1>Το πρωί στη δουλειά</h1><p class="lead">Κορμός και ισορροπία, χωρίς βάρη.</p>' : trainView === 'arxeio' ? `<h1>Αρχείο</h1><p class="lead">${progWeek(gymLogs())}</p>` : '<h1>Οδηγίες</h1><p class="lead">Πόσο συχνά, πόσο βαριά και πότε σταματάς.</p>'}</div></header>${{ day: dayView, work: workView, rules: rulesView, arxeio: archView }[trainView](d)}`;
 }
 
 // ---------- An open exercise: first the sets, then how it is done ----------
@@ -522,7 +523,7 @@ function renderFood() {
   const el = $('#diatrofi');
   if (!F) { el.innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Φορτώνω το μενού…</p></div></header>'; return; }
   const P = pots();
-  el.innerHTML = `<header class="band"><div class="wrap">${seg('food', foodView, [['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['tips', 'Οδηγίες']], 'Μέρος της διατροφής')}${{ menu: menuTop, shop: shopTop, recipes: () => `<h1>${F.recipes.length} συνταγές</h1><p class="lead">Όλες εύκολες, με λίγα κορεσμένα λιπαρά.</p>`, tips: () => '<h1>Οδηγίες</h1><p class="lead">Οι στόχοι σου, πώς φυλάς το φαγητό και η κρεατίνη.</p>' }[foodView](P)}</div></header>${{ menu: menuView, shop: shopView, recipes: recView, tips: tipsView }[foodView](P)}`;
+  el.innerHTML = `<header class="band"><div class="wrap">${seg('food', foodView, [['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['tips', 'Οδηγίες'], ['arxeio', 'Αρχείο']], 'Μέρος της διατροφής')}${{ menu: menuTop, shop: shopTop, recipes: () => `<h1>${F.recipes.length} συνταγές</h1><p class="lead">Όλες εύκολες, με λίγα κορεσμένα λιπαρά.</p>`, tips: () => '<h1>Οδηγίες</h1><p class="lead">Οι στόχοι σου, πώς φυλάς το φαγητό και η κρεατίνη.</p>', arxeio: () => `<h1>Αρχείο</h1><p class="lead">${early() ? `Ξεκινά Δευτέρα ${dmy(START)}, μαζί με το μενού.` : foodWeek()}</p>` }[foodView](P)}</div></header>${{ menu: menuView, shop: shopView, recipes: recView, tips: tipsView, arxeio: foodArch }[foodView](P)}`;
 }
 const ingName = (i, k) => `${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${eggs(i.g * k / 50)})` : ''}`;
 const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : r.keeps_days === 1 ? 'ως την επόμενη μέρα στο ψυγείο' : r.keeps_days + ' μέρες στο ψυγείο'}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.`;
@@ -578,11 +579,111 @@ ${i > 0 && i <= N ? `<details class="ings"><summary>Υλικά</summary>${list}<
 <div class="nav2">${i ? `<button type="button" class="btn" data-step="${i - 1}">Πίσω</button>` : ''}<button type="button" class="main" ${i > N ? 'data-cookend' : `data-step="${i + 1}"`}>${i === 0 ? 'Ξεκίνα' : i === N ? 'Τελείωσα' : i > N ? 'Κλείσε τη συνταγή' : 'Επόμενο βήμα'}</button></div>`;
 }
 
+// ---------- Archive: a calendar that fills itself from what was saved ----------
+// The day's own record, state/day-<date>: acts, what else was done ({ k: work, cardio, other or gym without sets; t: its name; min; day }), and a note
+const KIND = { gym: 'Γυμναστήριο', work: 'Πρωί στη δουλειά', cardio: 'Αερόβιο', other: 'Άλλο' }, SHORT = { gym: 'γυμναστήριο', work: 'πρωί', cardio: 'αερόβιο', other: 'άλλο' };
+const MONTH = ['Ιανουάριος', 'Φεβρουάριος', 'Μάρτιος', 'Απρίλιος', 'Μάιος', 'Ιούνιος', 'Ιούλιος', 'Αύγουστος', 'Σεπτέμβριος', 'Οκτώβριος', 'Νοέμβριος', 'Δεκέμβριος'];
+const MONTHof = ['Ιανουαρίου', 'Φεβρουαρίου', 'Μαρτίου', 'Απριλίου', 'Μαΐου', 'Ιουνίου', 'Ιουλίου', 'Αυγούστου', 'Σεπτεμβρίου', 'Οκτωβρίου', 'Νοεμβρίου', 'Δεκεμβρίου'];
+let progMonth = null, foodMonth = null; // the month on the screen, null: this one
+const wd = date => mod(day0(date).getDay() - 1, 7); // 0 is Monday
+const longDay = date => { const x = day0(date); return `${WD[wd(date)]} ${x.getDate()} ${MONTHof[x.getMonth()]}${date.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + date.slice(0, 4)}`; };
+const dayRec = date => S.state['day-' + date] || {}, actsOn = date => dayRec(date).acts || [];
+function saveDay(date, v) { const saved = save('state', 'day-' + date, v.acts?.length || v.note ? v : null); keep(renderTrain); return saved; }
+const gymLogs = () => { const m = {}; for (const l of S.logs) if (isDate(l.date) && EX[l.ex] && DAYS.some(d => d.id === l.day) && Array.isArray(l.sets) && l.sets.length) (m[l.date] ||= []).push(l); return m; };
+const kindsOn = (date, G) => { const A = actsOn(date); return Object.keys(KIND).filter(k => A.some(a => a.k === k) || (k === 'gym' && !!G[date])); };
+// The first day the calendar can speak for: the first record, and no day whose sets may not have come (the last 400 days, at most 1000 exercises)
+const oldest = () => S.cut ? addDays(S.cut, 1) : addDays(today(), -400);
+function knownFrom(G) {
+  const first = [...Object.keys(G), ...Object.keys(S.state).filter(k => k.startsWith('day-') && (S.state[k].acts?.length || S.state[k].note)).map(k => k.slice(4))].filter(isDate).sort()[0], floor = oldest();
+  return first && (first > floor ? first : floor);
+}
+// What a day shows: the kinds done, 'x' (blue) for a past day with nothing, null for no colour
+const progMark = (date, G, from) => { if (!from || date < from || date > today()) return null; const k = kindsOn(date, G); return k.length ? k : date < today() ? 'x' : null; };
+const ateDays = () => Object.keys(S.state).filter(k => /^ate-\d{4}-\d\d-\d\d$/.test(k) && k.slice(4) >= START).map(k => k.slice(4)).sort();
+// Green: a tick on every meal of the day's menu, and something else up to 250 calories, one «Σνακ ή γλυκό» at most. A colour changed by hand wins
+const autoFollowed = date => { const a = ateOn(date), m = F.menu[mod(between(START, date), 14)]; return [...'blsd'].every(s => !m[s] || a[s]) && (a.other || []).reduce((t, o) => t + (o.kcal || 0), 0) <= 250; };
+const followed = date => { const v = ateOn(date).mark; return v ? v === 'y' : autoFollowed(date); };
+const foodMark = (date, from) => { if (!from || date < from || date > today()) return null; return followed(date) ? ['diet'] : date < today() || ateOn(date).mark ? 'x' : null; };
+const weekDays = () => { const l = []; for (let d = addDays(today(), -wd(today())); d <= today(); d = addDays(d, 1)) l.push(d); return l; };
+function progWeek(G) { const n = {}; for (const d of weekDays()) for (const k of kindsOn(d, G)) n[k] = (n[k] || 0) + 1; const t = Object.keys(KIND).filter(k => n[k]).map(k => `${SHORT[k]} ${n[k]}`); return t.length ? 'Αυτή την εβδομάδα: ' + t.join(' · ') : 'Αυτή την εβδομάδα δεν έχεις γράψει τίποτα ακόμα.'; }
+const foodWeek = () => { const W = weekDays().filter(d => d >= START), n = W.filter(followed).length; return W.some(d => S.state['ate-' + d]) ? `Αυτή την εβδομάδα: ${n} ${n === 1 ? 'πράσινη μέρα' : 'πράσινες μέρες'}` : 'Αυτή την εβδομάδα δεν έχεις γράψει τίποτα ακόμα.'; };
+function monthNav(ym, name) {
+  const [y, m] = ym.split('-').map(Number), to = k => iso(new Date(y, m - 1 + k, 1)).slice(0, 7);
+  return `<div class="mnav"><button type="button" data-${name}="${to(-1)}" aria-label="Προηγούμενος μήνας">‹</button><h2>${MONTH[m - 1]} ${y}</h2><button type="button" data-${name}="${to(1)}" aria-label="Επόμενος μήνας">›</button><button type="button" class="now" data-${name}="">Σήμερα</button></div>`;
+}
+function monthGrid(ym, markOf, name, say, todayOpens = true) {
+  const [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate();
+  let h = WD.map(w => `<span aria-hidden="true">${w.slice(0, 2)}</span>`).join('') + '<i></i>'.repeat(wd(ym + '-01'));
+  for (let i = 1; i <= n; i++) {
+    const date = `${ym}-${String(i).padStart(2, '0')}`, k = markOf(date), now = date === today();
+    h += k || (now && todayOpens) ? `<button type="button" class="d" data-${name}="${date}"${now ? ' aria-current="date"' : ''} aria-label="${longDay(date)}${now ? ', σήμερα' : ''}: ${k ? say(k) : 'τίποτα ακόμα'}">${k ? `<span class="st">${(k === 'x' ? ['rest'] : k).map(c => `<i class="c-${c}"></i>`).join('')}</span>` : ''}<b>${i}</b></button>` : `<b class="d"${now ? ' aria-current="date"' : ''}>${i}</b>`;
+  }
+  return `<div class="month">${h}</div>`;
+}
+const legend = l => `<ul class="legend">${l.map(([c, t]) => `<li><i class="c-${c}"></i>${t}</li>`).join('')}<li><i class="ring"></i>Σήμερα</li></ul>`;
+function archView() {
+  const G = gymLogs(), from = knownFrom(G), ym = progMonth || today().slice(0, 7);
+  return `<section class="wrap arch">${monthNav(ym, 'amonth')}${monthGrid(ym, date => progMark(date, G, from), 'aday', k => k === 'x' ? 'τίποτα' : k.map(x => KIND[x].toLowerCase()).join(', '))}
+${legend([['gym', 'Γυμναστήριο'], ['work', 'Πρωί στη δουλειά'], ['cardio', 'Αερόβιο'], ['other', 'Άλλο'], ['rest', 'Τίποτα']])}<button type="button" class="main wide" data-addact="${today()}">+ Πρόσθεσε</button></section>`;
+}
+function foodArch() {
+  const from = ateDays()[0], ym = foodMonth || today().slice(0, 7);
+  return `<section class="wrap arch">${monthNav(ym, 'fmonth')}${monthGrid(ym, date => foodMark(date, from), 'fday', k => k === 'x' ? 'δεν ακολούθησα' : 'ακολούθησα', !early())}${legend([['diet', 'Ακολούθησα'], ['rest', 'Όχι']])}</section>`;
+}
+// A day of the programme: the sets as saved, what else was done, the note
+function daySheet(date, writing) {
+  const G = gymLogs(), A = actsOn(date), k = kindsOn(date, G), r = dayRec(date), by = {};
+  for (const l of (G[date] || []).sort((a, b) => (a.at || 0) - (b.at || 0))) (by[l.day] ||= []).push(l);
+  const part = (kind, title) => { const l = A.map((a, i) => [a, i]).filter(([a]) => a.k === kind); return l.length ? `<h3>${title}</h3><ul class="group rows">${l.map(([a, i]) => { const t = kind === 'gym' ? DAYS.find(d => d.id === a.day)?.name || 'Γυμναστήριο' : kind === 'work' ? 'Έγινε' : a.t; return `<li><b>${esc(t)}</b>${a.min ? `<span>${nf(a.min)} λεπτά</span>` : ''}<button type="button" class="text" data-actdel="${date}:${i}" aria-label="Σβήσε: ${esc(t)}">Σβήσε</button></li>`; }).join('')}</ul>` : ''; };
+  return `<h2 id="sheetTitle">${longDay(date)}</h2>${k.length ? `<p class="tags">${k.map(x => `<span class="c-${x}">${KIND[x]}</span>`).join('')}</p>` : `<p class="sub">${date === today() ? 'Δεν έχεις γράψει κάτι ακόμα σήμερα.' : 'Δεν έγραψες τίποτα αυτή τη μέρα.'}</p>`}
+${Object.entries(by).map(([id, l]) => `<h3>${esc(DAYS.find(d => d.id === id).name)} · ${l.length} ${l.length === 1 ? 'άσκηση' : 'ασκήσεις'}</h3><ul class="group rows">${l.map(q => `<li><b>${esc(EX[q.ex].name)}</b><span>${esc(setsText(q, q.ex))}</span></li>`).join('')}</ul>`).join('')}
+${part('gym', 'Γυμναστήριο χωρίς σετ')}${part('work', 'Πρωί στη δουλειά')}${part('cardio', 'Αερόβιο')}${part('other', 'Άλλο')}
+${writing ? `<form id="dayNoteForm" data-date="${date}" novalidate><label class="f">Σχόλιο της ημέρας<textarea id="dayNote" maxlength="200" rows="3">${esc(r.note || '')}</textarea></label><button class="main wide">Αποθήκευση</button></form>` : `${r.note ? `<h3>Σχόλιο της ημέρας</h3><p class="group dnote">${esc(r.note)}</p>` : ''}<div class="pair2"><button type="button" class="main" data-addact="${date}" data-from="day">+ Πρόσθεσε</button><button type="button" class="btn" data-daynote="${date}">Σχόλιο</button></div>`}`;
+}
+// A day of the menu: the meals with or without a tick, anything else, the creatine, and the colour by hand
+function foodDaySheet(date) {
+  const a = ateOn(date), i = mod(between(START, date), 14), P = pots(), g = followed(date), c = foodMark(date, date), tick = (on, t) => `<span class="tick${on ? ' on' : ''}" role="img" aria-label="${on ? t : 'Χωρίς ✓'}">${TICK}</span>`;
+  return `<h2 id="sheetTitle">${longDay(date)}</h2><p class="tags">${c ? `<span class="c-${g ? 'diet' : 'rest'}">${g ? 'Ακολούθησα' : 'Δεν ακολούθησα'} · ${a.mark ? 'το άλλαξες εσύ' : 'αυτόματα'}</span>` : '<span>Ακόμα χωρίς χρώμα</span>'}</p>
+<ul class="group meals">${[...'blsd'].filter(s => F.menu[i][s]).map(s => `<li class="meal">${tick(a[s], 'Το έφαγα')}<div class="open"><small>${SLOT[s]}</small><b>${esc(R[dishOf(P, i, s, a)].name)}</b></div></li>`).join('')}${(a.other || []).map(o => `<li class="meal">${tick(true, 'Το έφαγα')}<div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες</span></div></li>`).join('')}<li class="meal">${tick(a.cr, 'Την πήρα')}<div class="open"><small>Κρεατίνη</small><b>${a.cr ? 'Την πήρα' : 'Δεν τη σημείωσες'}</b></div></li></ul>
+<button type="button" class="btn wide" data-dietmark="${date}">Άλλαξε το χρώμα</button>${a.mark ? `<button type="button" class="text mid" data-dietauto="${date}">Πίσω στο αυτόματο</button>` : ''}`;
+}
+async function setMark(date, v) { const a = { ...ateOn(date) }; delete a.id; v ? a.mark = v : delete a.mark; if (await save('state', 'ate-' + date, Object.keys(a).length ? a : null)) { keep(renderFood); showSheet('fday', date); } }
+// Adding: today or a day of the past, what kind, its name, the minutes
+const choice = (v, t, on) => `<button type="button" data-apick="${esc(v)}" aria-pressed="${!!on}">${esc(t)}</button>`;
+const addSheet = (date, from) => `<h2 id="sheetTitle">Πρόσθεσε</h2><form id="actForm" data-from="${from || ''}" novalidate><label class="f">Μέρα<input id="aDate" type="date" min="${oldest()}" max="${today()}" value="${date}"></label>
+<p class="lab">Τι έκανες</p><div class="kinds" role="group" aria-label="Τι έκανες">${[['work', 'Πρωί στη δουλειά'], ['cardio', 'Αερόβιο'], ['other', 'Άλλο'], ['gym', 'Γυμναστήριο χωρίς σετ']].map(([k, t]) => `<button type="button" data-akind="${k}" aria-pressed="false"><i class="c-${k}"></i>${t}</button>`).join('')}</div>
+<div class="pills" data-for="cardio" role="group" aria-label="Ποιο αερόβιο" hidden>${choice('Περπάτημα', 'Περπάτημα', 1)}${choice('', '+ Άλλο όνομα')}</div>
+<div class="pills" data-for="other" role="group" aria-label="Ποια δραστηριότητα" hidden>${choice('Padel', 'Padel', 1)}${choice('Κολύμπι', 'Κολύμπι')}${choice('', '+ Άλλο όνομα')}</div>
+<div class="pills" data-for="gym" role="group" aria-label="Ποια μέρα του προγράμματος" hidden>${DAYS.map((d, i) => choice(d.id, d.name, !i)).join('')}</div>
+<label class="f" id="aNameBox" hidden>Όνομα<input id="aName" maxlength="40" autocomplete="off" placeholder="π.χ. Ποδόσφαιρο"></label><label class="f" id="aMinBox" hidden>Λεπτά, αν θες<input id="aMin" inputmode="numeric" autocomplete="off"></label>
+<p class="err" id="aErr" role="alert"></p><button class="main wide">Αποθήκευση</button></form>`;
+const nameBox = () => { $('#aNameBox').hidden = $('[data-for]:not([hidden]) [aria-pressed=true]')?.dataset.apick !== ''; $('#aErr').textContent = ''; };
+function pickKind(b) { const k = b.dataset.akind; for (const q of $$('[data-akind]')) q.setAttribute('aria-pressed', q === b); for (const g of $$('[data-for]')) g.hidden = g.dataset.for !== k; $('#aMinBox').hidden = k !== 'cardio' && k !== 'other'; nameBox(); }
+function pickName(b) { for (const q of $$('button', b.parentElement)) q.setAttribute('aria-pressed', q === b); nameBox(); }
+async function saveAct(f) {
+  const date = $('#aDate').value, k = $('[data-akind][aria-pressed=true]')?.dataset.akind, v = $('[data-for]:not([hidden]) [aria-pressed=true]')?.dataset.apick, name = v === '' ? $('#aName').value.trim() : v, m = parse($('#aMin').value), err = t => { $('#aErr').textContent = t; };
+  if (!isDate(date) || date < oldest() || date > today()) return err(`Διάλεξε μέρα από τις ${dmyy(oldest())} ως σήμερα.`);
+  if (!k) return err('Διάλεξε τι έκανες.');
+  if (!name && k !== 'work') return err('Γράψε το όνομα, π.χ. Ποδόσφαιρο.');
+  if ((k === 'cardio' || k === 'other') && m !== null && !(Number.isInteger(m) && m >= 1 && m <= 600)) return err('Λεπτά: ακέραιος αριθμός από 1 ως 600, ή άφησέ το κενό.');
+  const a = k === 'work' ? { k } : k === 'gym' ? { k, day: name } : { k, t: name, ...(m ? { min: m } : {}) }, r = dayRec(date);
+  if (await saveDay(date, { ...r, acts: [...(r.acts || []), a] })) { if (f.dataset.from) showSheet('aday', date); else { closeSheet(); toast(`Μπήκε στις ${dmy(date)}.`); } }
+}
+async function delAct(v) {
+  const date = v.slice(0, 10), i = +v.slice(11), r = dayRec(date), a = r.acts[i];
+  if (await saveDay(date, { ...r, acts: r.acts.filter((_, j) => j !== i) })) { showSheet('aday', date); toast('Σβήστηκε.', () => { const n = dayRec(date); saveDay(date, { ...n, acts: (n.acts || []).toSpliced(i, 0, a) }).then(() => { if (open?.[0] === 'aday' && open[1] === date) showSheet('aday', date); }); }); }
+}
+async function saveDayNote(f) { const date = f.dataset.date, t = $('#dayNote').value.trim(), r = { ...dayRec(date) }; t ? r.note = t : delete r.note; if (await saveDay(date, r)) showSheet('aday', date); }
+async function toggleWork() { // «Έγινε σήμερα» in the morning at work; a second tap takes it away
+  const d = today(), r = dayRec(d), A = r.acts || [], on = A.some(a => a.k === 'work');
+  if (await saveDay(d, { ...r, acts: on ? A.filter(a => a.k !== 'work') : [...A, { k: 'work' }] })) toast(on ? 'Σβήστηκε από το Αρχείο.' : 'Γράφτηκε στο Αρχείο.');
+}
+
 // ---------- Sheet ----------
 const sheet = $('#sheet'); let open = null;
 function showSheet(type, a, b) {
   calmExercise(); open = [type, a, b];
-  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet }[type](a, b)}`;
+  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet }[type](a, b)}`;
   sheet.className = 's-' + type; sheet.open ? $('.close').focus({ preventScroll: true }) : sheet.showModal();
   sheet.scrollTop = 0; const s = $('.strip'), c = $('.strip [aria-current]'); if (c) s.scrollLeft = c.offsetLeft - (s.clientWidth - c.clientWidth) / 2; bar(); toButton();
 }
@@ -623,6 +724,19 @@ document.addEventListener('click', async e => {
   if (d.morning) { morning = d.morning; return keep(renderTrain); }
   if (d.train) { trainView = d.train; keep(renderTrain); return d.to ? $('#' + d.to).scrollIntoView() : undefined; }
   if ('finish' in d) return finish();
+  // archive
+  if ('amonth' in d) { progMonth = d.amonth || null; return keep(renderTrain); }
+  if ('fmonth' in d) { foodMonth = d.fmonth || null; return keep(renderFood); }
+  if (d.aday) return showSheet('aday', d.aday);
+  if (d.fday) return showSheet('fday', d.fday);
+  if (d.addact) return showSheet('add', d.addact, d.from);
+  if (d.akind) return pickKind(b);
+  if ('apick' in d) return pickName(b);
+  if (d.actdel) return delAct(d.actdel);
+  if (d.daynote) { showSheet('aday', d.daynote, 'note'); return $('#dayNote').focus(); }
+  if ('workdone' in d) return toggleWork();
+  if (d.dietmark) return setMark(d.dietmark, followed(d.dietmark) ? 'n' : 'y');
+  if (d.dietauto) return setMark(d.dietauto, null);
   // measurements
   if (d.measure) { measureView = d.measure; return keep(renderMeasure); }
   if (d.range) { range = d.range; return keep(renderMeasure); }
@@ -663,7 +777,7 @@ document.addEventListener('click', async e => {
     try { await navigator.clipboard.writeText(shopOf(pots()).list.map(a => a.name + '\n' + a.items.map(q => '- ' + q.n + ' ' + q.q).join('\n')).join('\n\n')); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
   }
 });
-document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther })[e.target.id]?.(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther, actForm: saveAct, dayNoteForm: saveDayNote })[e.target.id]?.(e.target); });
 document.addEventListener('change', async e => {
   if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(!n ? 'Τα είχες ήδη όλα.' : n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
   const d = e.target.dataset || {};
