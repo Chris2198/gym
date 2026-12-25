@@ -146,6 +146,7 @@ const comesNext = (ex, d) => { const n = listOf(d).find(q => q.x[0] === ex)?.x[1
 const others = (d, slot) => (ALT[slot] || []).filter(q => !listOf(d).some(z => z.x[0] === q[0]));
 const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const q = listOf(d).find(q => q.x[0] === ex); if (q) return q.x; } };
 const planText = ([ex, sets, lo, hi, o = {}]) => `${sets} × ${lo === hi ? lo : lo + '–' + hi}${EX[ex].unit === 's' ? '″' : ''}${o.side ? ' ' + o.side : ''}`;
+const sz = ex => ` (${EX[ex].big ? 'Μεγ.' : 'Μικ.'})`; // big or small, as the rest: 2 or 1 minute
 const barbell = ['bench', 'squat', 'thrust'];
 const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && !EX[ex].body && l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]); };
 function nextStep(ex) {
@@ -156,7 +157,7 @@ function nextStep(ex) {
 const doneOf = d => { const L = listOf(d), n = L.reduce((a, q) => a + q.x[1], 0), k = L.reduce((a, q) => a + (nowLog(q.x[0])?.day === d.id ? Math.min(q.x[1], nowSets(q.x[0]).length) : 0), 0); return { n, k }; };
 function exRow({ slot, x }) {
   const [ex, n, , , o = {}] = x, e = EX[ex], k = nowSets(ex).length, last = logsOf(ex)[0], up = nextStep(ex);
-  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
+  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}${sz(ex)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
 }
 function dayView(d) {
   const t = training().last, L = listOf(d), more = S.logs.filter(l => l.date === today() && l.day === d.id && EX[l.ex] && !L.some(q => q.x[0] === l.ex)); // done before another exercise took its place
@@ -203,7 +204,7 @@ ${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το �
 <p class="err" id="logErr" role="alert"></p><button class="main wide" id="ok">${edit === null ? TICK + 'Έγινε' : 'Αποθήκευση'}</button>${edit === null ? '' : '<div class="acts"><button type="button" class="text" data-setdel>Σβήσε το σετ</button><button type="button" class="text" data-setedit="">Άκυρο</button></div>'}</form>`;
   };
   const rows = Array.from({ length: Math.max(sets.length, cur === null ? 0 : cur + 1) }, (_, i) => i === cur ? card(i) : `<button type="button" class="did" data-setedit="${i}" aria-label="Σετ ${i + 1}: ${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' κιλά, '}${nf(sets[i].reps)} ${u ? 'δευτερόλεπτα' : 'επαναλήψεις'}. Πάτησε για διόρθωση."><span>${i + 1}</span><b>${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' kg × '}${nf(sets[i].reps)}${u}</b><small>${prev?.sets[i] ? 'τελευταία φορά ' + txt(prev.sets[i]) : ''}</small>${TICK}</button>`).join('');
-  const after = nextOf(ex), alt = (q, back) => `<button type="button" class="ex" data-alt="${slot}:${q[0]}"><span class="thumb">${still(q[0], .85)}</span><span class="t"><b>${esc(EX[q[0]].name)}</b><span class="plan">${planText(q)}</span><span class="last">${back ? 'Η άσκηση του προγράμματος' : esc(EX[q[0]].muscles)}</span></span>${GO}</button>`;
+  const after = nextOf(ex), alt = (q, back) => `<button type="button" class="ex" data-alt="${slot}:${q[0]}"><span class="thumb">${still(q[0], .85)}</span><span class="t"><b>${esc(EX[q[0]].name)}${sz(q[0])}</b><span class="plan">${planText(q)}</span><span class="last">${back ? 'Η άσκηση του προγράμματος' : esc(EX[q[0]].muscles)}</span></span>${GO}</button>`;
   return `<div class="chips"><button type="button" data-how>Πώς γίνεται</button>${opts.length || slot !== ex ? `<button type="button" data-panel="alt" aria-expanded="${panel === 'alt'}">Άλλη άσκηση</button>` : ''}${note ? '' : `<button type="button" data-panel="note" aria-expanded="${panel === 'note'}">Σημείωση</button>`}</div>
 ${panel === 'alt' ? `<div class="alts"><p class="small">Για σήμερα μόνο, αν το μηχάνημα είναι πιασμένο. Ο ίδιος μυς, άλλη κίνηση.</p><div class="group">${slot !== ex ? alt(d.list.find(x => x[0] === slot), 1) : ''}${opts.map(q => alt(q[1] ? q : [q[0], p[1], p[2], p[3]])).join('')}</div></div>` : ''}
 ${panel === 'note' ? `<form id="noteForm" class="alts" novalidate><label class="f">Η σημείωσή σου για αυτή την άσκηση<input id="note" maxlength="120" autocomplete="off" placeholder="π.χ. κάθισμα στο 4" value="${esc(note)}"></label><button class="main">Αποθήκευση</button></form>` : note ? `<button type="button" class="note1" data-panel="note" aria-label="Σημείωση: ${esc(note)}. Πάτησε για αλλαγή.">${esc(note)}</button>` : ''}
@@ -217,7 +218,7 @@ function strip(ex) {
 }
 function exSheet(ex, info) {
   const e = EX[ex], p = !info && listOf(curDay()).find(q => q.x[0] === ex)?.x, hist = logsOf(ex).filter(l => l.date < today()).slice(0, 12);
-  return `${p ? `<header class="band" id="strip">${strip(ex)}</header>` : ''}<div class="pad"><h2 id="sheetTitle">${esc(e.name)}</h2><p class="sub">${esc(e.en)}${p ? ', ' + planText(p) : ''}</p>
+  return `${p ? `<header class="band" id="strip">${strip(ex)}</header>` : ''}<div class="pad"><h2 id="sheetTitle">${esc(e.name)}${p ? sz(ex) : ''}</h2><p class="sub">${esc(e.en)}${p ? ', ' + planText(p) : ''}</p>
 ${p ? `<div id="log" data-ex="${ex}">${logView(ex)}</div>${hist.length ? `<details class="hist"><summary>Ιστορικό</summary><ul>${hist.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul></details>` : ''}` : ''}
 <h3 id="how">Πώς γίνεται</h3><div class="stage">${live(ex)}</div><p class="mus"><i></i>${esc(e.muscles)}</p>
 ${e.video ? `<p><a class="btn" href="https://www.youtube.com/watch?v=${e.video}" target="_blank" rel="noopener">Δες βίντεο, ${e.sec} δευτερόλεπτα</a></p>${e.videoNote ? `<p class="small">${esc(e.videoNote)}</p>` : ''}` : ''}
