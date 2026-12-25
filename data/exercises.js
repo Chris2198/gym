@@ -129,12 +129,12 @@ const EX = {
     wrong: ['Πολύ μεγάλα βήματα: κάνε πιο γρήγορα, όχι πιο μακριά.'] }
 };
 
-// [exercise, sets, lo, hi, extra]
+// [exercise, sets, lo, hi, extra]; pair: 1 = a super set with the next one
 const DAYS = [
-  { id: 'A1', name: 'Πάνω 1', focus: 'Στήθος, πλάτη, ώμοι, χέρια', list: [['bench', 3, 8, 12, { kg: 60 }], ['row', 3, 8, 12], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15], ['rear', 2, 12, 15], ['lateral', 3, 12, 15], ['curl', 2, 10, 15], ['pushdown', 2, 10, 15]] },
-  { id: 'K1', name: 'Κάτω 1', focus: 'Πόδια, γλουτοί, κορμός', list: [['squat', 3, 8, 12, { kg: 60 }], ['thrust', 3, 8, 12], ['legcurl', 3, 10, 15], ['stcalf', 3, 10, 15], ['balance', 2, 30, 30, { side: 'κάθε πόδι' }], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }]] },
-  { id: 'A2', name: 'Πάνω 2', focus: 'Πάνω στήθος, πλάτη, ώμοι, χέρια', list: [['incline', 3, 8, 12], ['midrow', 3, 8, 12], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15], ['rear', 2, 12, 15], ['lateral', 3, 12, 15], ['curl', 2, 10, 15], ['pushdown', 2, 10, 15]] },
-  { id: 'K2', name: 'Κάτω 2', focus: 'Κάθε πόδι χωριστά, γλουτοί, κορμός', list: [['bulgarian', 3, 8, 12, { kg: 15, side: 'κάθε πόδι' }], ['legpress', 3, 10, 15], ['legcurl', 3, 10, 15], ['stcalf', 3, 10, 15], ['adduct', 2, 12, 15], ['abduct', 2, 12, 15], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }]] }
+  { id: 'A1', name: 'Πάνω 1', focus: 'Στήθος, πλάτη, ώμοι, χέρια', list: [['bench', 3, 8, 12, { kg: 60, pair: 1 }], ['row', 3, 8, 12], ['lateral', 3, 12, 15, { pair: 1 }], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15, { pair: 1 }], ['rear', 2, 12, 15], ['curl', 2, 10, 15, { pair: 1 }], ['pushdown', 2, 10, 15]] },
+  { id: 'K1', name: 'Κάτω 1', focus: 'Πόδια, γλουτοί, κορμός', list: [['squat', 3, 8, 12, { kg: 60 }], ['stcalf', 3, 10, 15, { pair: 1 }], ['thrust', 3, 8, 12], ['legcurl', 3, 10, 15, { pair: 1 }], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }], ['balance', 2, 30, 30, { side: 'κάθε πόδι' }]] },
+  { id: 'A2', name: 'Πάνω 2', focus: 'Πάνω στήθος, πλάτη, ώμοι, χέρια', list: [['incline', 3, 8, 12, { pair: 1 }], ['midrow', 3, 8, 12], ['lateral', 3, 12, 15, { pair: 1 }], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15, { pair: 1 }], ['rear', 2, 12, 15], ['curl', 2, 10, 15, { pair: 1 }], ['pushdown', 2, 10, 15]] },
+  { id: 'K2', name: 'Κάτω 2', focus: 'Κάθε πόδι χωριστά, γλουτοί, κορμός', list: [['bulgarian', 3, 8, 12, { kg: 15, side: 'κάθε πόδι' }], ['legpress', 3, 10, 15], ['legcurl', 3, 10, 15, { pair: 1 }], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }], ['adduct', 2, 12, 15, { pair: 1 }], ['abduct', 2, 12, 15], ['stcalf', 3, 10, 15]] }
 ];
 
 // When a machine is taken: other exercises for the same muscle. [exercise, sets, lo, hi, extra]; the numbers are missing when they stay the same

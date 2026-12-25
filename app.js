@@ -117,7 +117,7 @@ function tick() {
   for (const el of $$('[data-end]')) { const s = Math.ceil((el.dataset.end - now) / 1000), t = s > 0 ? clock(s) : el.dataset.done; if (el.textContent !== t) el.textContent = t; el.parentElement.classList.toggle('over', s <= 0); }
   if (!rest && !stove().length) { clearInterval(ticking); ticking = null; } else ticking ||= setInterval(tick, 200);
 }
-function startRest(ex) { bell(); rest = { end: Date.now() + (EX[ex].big ? 120 : 60) * 1000, ex, day: curDay() }; bar(); }
+function startRest(ex, big = EX[ex].big) { bell(); rest = { end: Date.now() + (big ? 120 : 60) * 1000, ex, day: curDay() }; bar(); }
 function endRest() { rest = null; bar(); }
 function bar() { // at the foot of the open sheet, or above the tabs
   const box = $('#timer'), c = cook(), t = c?.timers.reduce((a, q) => !a || q.end < a.end ? q : a, null), dish = (t || c)?.r;
@@ -142,6 +142,7 @@ const setsText = (l, ex) => {
 // The day's list with today's changes. slot: the exercise of the programme, x: what is done in its place
 const listOf = d => { const a = S.state.alt, sw = a?.date === today() ? a.swaps : {}; return d.list.map(x => { const q = (ALT[x[0]] || []).find(q => q[0] === sw[d.id + ':' + x[0]]); return { slot: x[0], x: q ? q[1] ? q : [q[0], x[1], x[2], x[3]] : x }; }); };
 const nextOf = (ex, d = curDay()) => { const L = listOf(d), at = L.findIndex(q => q.x[0] === ex); return [...L.slice(at + 1), ...L.slice(0, at)].find(q => nowSets(q.x[0]).length < q.x[1])?.x[0]; }; // the next exercise with sets left
+const mate = (ex, d) => { const L = listOf(d), i = L.findIndex(q => q.x[0] === ex), j = d.list[i]?.[4]?.pair ? i + 1 : d.list[i - 1]?.[4]?.pair ? i - 1 : -1; return L[j] && { ex: L[j].x[0], n: L[j].x[1], second: j < i }; }; // a super set: pair: 1 on the first of two, and it stays when another exercise takes a place
 const comesNext = (ex, d) => { const n = listOf(d).find(q => q.x[0] === ex)?.x[1], k = nowSets(ex).length; return k < n ? `σετ ${k + 1} από ${n}` : EX[nextOf(ex, d)]?.name; };
 const others = (d, slot) => (ALT[slot] || []).filter(q => !listOf(d).some(z => z.x[0] === q[0]));
 const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const q = listOf(d).find(q => q.x[0] === ex); if (q) return q.x; } };
@@ -155,13 +156,14 @@ function nextStep(ex) {
   return `${l.date === today() ? 'επόμενη φορά' : 'σήμερα'} ${barbell.includes(ex) && kg ? nf(kg + 2.5, 2) + ' kg' : 'ένα βήμα πάνω'}`;
 }
 const doneOf = d => { const L = listOf(d), n = L.reduce((a, q) => a + q.x[1], 0), k = L.reduce((a, q) => a + (nowLog(q.x[0])?.day === d.id ? Math.min(q.x[1], nowSets(q.x[0]).length) : 0), 0); return { n, k }; };
-function exRow({ slot, x }) {
+function exRow({ slot, x }, duo) {
   const [ex, n, , , o = {}] = x, e = EX[ex], k = nowSets(ex).length, last = logsOf(ex)[0], up = nextStep(ex);
-  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}${sz(ex)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
+  return `<li><button type="button" class="ex" data-ex="${ex}"><span class="thumb">${still(ex, .85)}</span><span class="t"><b>${esc(e.name)}${sz(ex)}</b><span class="plan">${planText(x)}${o.kg && !last ? `, ξεκίνα με ${nf(o.kg, 1)} kg${e.hand ? ' σε κάθε χέρι' : ''}` : ''}${up ? `, <span class="up">${esc(up)}</span>` : ''}${duo ? ` · ζευγάρι ${duo}` : ''}</span>${slot !== ex ? `<span class="last">Αντί για: ${esc(EX[slot].name)}</span>` : ''}${last ? `<span class="last">${last.date === today() ? 'Σήμερα' : 'Στις ' + dmy(last.date)}: ${esc(setsText(last, ex))}</span>` : ''}</span><span class="prog" role="img" aria-label="${k} από ${n} σετ">${k >= n ? `<i class="ok">${TICK}</i>` : Array.from({ length: n }, (_, i) => `<i${i < k ? ' class="y"' : ''}></i>`).join('')}</span></button></li>`;
 }
 function dayView(d) {
+  let n = 0; const duo = d.list.map((x, i) => x[4]?.pair ? ++n : d.list[i - 1]?.[4]?.pair ? n : 0); // the two of a pair have the same number
   const t = training().last, L = listOf(d), more = S.logs.filter(l => l.date === today() && l.day === d.id && EX[l.ex] && !L.some(q => q.x[0] === l.ex)); // done before another exercise took its place
-  return `<section class="wrap"><ul class="group exs">${L.map(exRow).join('')}</ul>${more.map(l => `<p class="small">Έκανες και: ${esc(EX[l.ex].name)}, ${esc(setsText(l, l.ex))}.</p>`).join('')}
+  return `<section class="wrap"><ul class="group exs">${L.map((q, i) => exRow(q, duo[i])).join('')}</ul>${more.map(l => `<p class="small">Έκανες και: ${esc(EX[l.ex].name)}, ${esc(setsText(l, l.ex))}.</p>`).join('')}
   <div class="dayend"><button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>
   <button type="button" class="warn" data-train="rules" data-to="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/></svg><span><b>Πότε σταματάς</b>Αν μουδιάσει ή πονέσει το πόδι. Δες και πότε καλείς 112.</span>${GO}</button></div>
   ${t && isDate(t.date) ? `<p class="small mid">Τελευταία προπόνηση: ${esc(DAYS.find(q => q.id === t.day)?.name)}, ${dmyy(t.date)}.</p>` : ''}</section>`;
@@ -175,7 +177,7 @@ function workView() {
 }
 const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
   <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="btn" data-ex="walk" data-info="1">Πώς γίνεται το γρήγορο περπάτημα</button></div>
-  <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Μπορείς να κάνεις και δύο ασκήσεις κολλητά (super set).</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, βάλε +2,5 kg στην μπάρα, ή το επόμενο βάρος στους αλτήρες και στα μηχανήματα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
+  <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Στα ζευγάρια (super set) η εφαρμογή σε πηγαίνει μόνη της στη 2η άσκηση, και το διάλειμμα ξεκινά μετά τη 2η: 2 λεπτά αν η μία από τις δύο είναι μεγάλη.</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, βάλε +2,5 kg στην μπάρα, ή το επόμενο βάρος στους αλτήρες και στα μηχανήματα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
   <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως. Αν ξανασυμβεί, πήγαινε στον γιατρό σου πριν ανεβάσεις τα κιλά.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
 function renderTrain() {
   const d = curDay(), next = training().next || DAYS[0].id;
@@ -242,9 +244,11 @@ async function doSet() {
   const fresh = edit === null, typed = [edit, extra, { ex, i, kg: kgEl?.value, reps: $('#rep').value }]; calmExercise();
   sets[i] = kgEl ? { kg, reps: r } : { reps: r };
   const saved = save('logs', today() + '_' + ex, { date: today(), ex, day: curDay().id, at: nowLog(ex)?.at || Date.now(), sets });
-  if (fresh) comesNext(ex, curDay()) ? startRest(ex) : endRest();
+  const m = fresh && mate(ex, curDay()), k = m && nowSets(m.ex).length, go = m && k < m.n && sets.length - k === (m.second ? 0 : 1) && m.ex; // a pair done in turn: first, second, first...
+  if (go) { m.second ? startRest(go, EX[ex].big || EX[go].big) : endRest(); showSheet('ex', go); }
+  else if (fresh) comesNext(ex, curDay()) ? startRest(ex) : endRest();
   renderLog(); renderTrain(); toButton();
-  if (!await saved) { [edit, extra, draft] = typed; if (fresh) endRest(); renderLog(); } // the numbers stay in the boxes
+  if (!await saved) { if (go) showSheet('ex', ex); [edit, extra, draft] = typed; if (fresh) endRest(); renderLog(); } // the numbers stay in the boxes
 }
 async function delSet() {
   const ex = $('#log').dataset.ex, old = nowLog(ex), at = edit, sets = old.sets.filter((_, i) => i !== at); calmExercise();
