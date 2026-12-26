@@ -16,8 +16,8 @@ const query = (p, W = [], O, L) => ({
 });
 const lists = p => p.split('/').pop();
 // a: what is here, b: the same record in the copy. What is here stays, what is missing comes in, and of two lists of sets the longer one stays
-const join = (a, b) => Array.isArray(a) ? (b.length > a.length ? b : a) : a && typeof a === 'object' ? { ...a, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, k in a ? (k === 'acts' ? union(a[k], v) : join(a[k], v)) : v])) } : a;
-// what was done on a day (acts): everything of both, and what both have stays as many times as one of them has it
+const join = (a, b) => Array.isArray(a) ? (b.length > a.length ? b : a) : a && typeof a === 'object' ? { ...a, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, k in a ? (k === 'acts' || k === 'other' ? union(a[k], v) : join(a[k], v)) : v])) } : a;
+// what was done on a day (acts) and what else was eaten (other): everything of both, and what both have stays as many times as one of them has it
 const union = (a, b) => { const left = a.map(x => JSON.stringify(x)); return a.concat(b.filter(x => { const j = left.indexOf(JSON.stringify(x)); if (j < 0) return true; left.splice(j, 1); return false; })); };
 const db = { collection: p => { p = lists(p); return { ...query(p), doc: id => ({ async set(v) { put({ ...all(), [p + '/' + id]: v }); }, async delete() { const a = all(); delete a[p + '/' + id]; put(a); } }) }; } };
 window.claude = {
