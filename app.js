@@ -440,6 +440,10 @@ function dayTotal(P, i, a) {
 }
 const portions = p => p.uses.length * PEOPLE;
 const g = v => v >= 1000 ? nf(v / 1000, 2) + (Math.round(v / 10) === 100 ? ' κιλό' : ' κιλά') : nf(v < 20 ? Math.round(v) || 1 : Math.round(v / 5) * 5) + ' γρ.';
+// A step writes {600 γρ.}, {100 ml} or {2 κουταλιά/κουταλιές} for the recipe's portions; it is shown for the portions cooked
+const half = v => { const q = Math.round(v * 2) / 2; return (Math.floor(q) || '') + (q % 1 ? '½' : '') || '½'; };
+const amt = (s, k) => s.replace(/\{([\d.]+)( γρ\.| ml| ([^{}/]+)\/([^{}]+))\}/g, (_, n, u, one, many) => { const v = n * k, ml = v >= 100 ? 50 : 10;
+  return u === ' γρ.' ? g(v) : u === ' ml' ? (v >= 1000 ? (q => nf(q, 1) + (q === 1 ? ' λίτρο' : ' λίτρα'))(Math.round(v / 500) / 2) : nf(Math.round(v / ml) * ml) + ' ml') : `${v >= 20 ? nf(Math.round(v / 5) * 5) : half(v)} ${Math.round(v * 2) / 2 <= 1.5 ? one : many}`; });
 // Shopping goes with the cooking day: Sunday covers Sunday to Tuesday, Wednesday covers Wednesday to Saturday.
 // A breakfast made and eaten the same morning is bought on the trip before.
 const buyDay = p => p.uses.every(u => u.slot === 'b' && !u.age) ? mod(p.cook - 1, 14) : p.cook;
@@ -546,8 +550,7 @@ function recipeSheet(id, key) { // the pot holds another dish if the menu change
 <button type="button" class="main wide" data-cookstart="${id}" data-pot="${esc(key || '')}">${r.type === 'batch' || r.type === 'quick' ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'} βήμα βήμα</button>
 <dl class="nut"><div><dt>Θερμίδες</dt><dd>${nf(r.n.kcal)}</dd></div><div><dt>Πρωτεΐνη</dt><dd>${nf(r.n.p)} γρ.</dd></div><div><dt>Κορεσμένα</dt><dd>${nf(r.n.sat, 1)} γρ.</dd></div><div><dt>Ίνες</dt><dd>${nf(r.n.fib)} γρ.</dd></div></dl><p class="small">Ανά μερίδα.</p>
 <h3>Υλικά για ${n} μερίδες</h3><ul class="ing">${r.ingredients.map(i => `<li><span>${ingName(i, k)}</span><b>${g(i.g * k)}</b></li>`).join('')}</ul>
-${k !== 1 ? `<p class="small">Τα υλικά είναι για ${n} μερίδες. Όσα νούμερα γράφουν τα βήματα (νερό, αυγά, βάζα, τάπερ) είναι για ${r.portions} μερίδες: βάλε αναλογικά.</p>` : ''}
-<h3>Εκτέλεση</h3><ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+<h3>Εκτέλεση</h3><ol class="steps">${r.steps.map(s => `<li>${esc(amt(s, k))}</li>`).join('')}</ol>
 <p><a class="btn" href="https://www.youtube.com/watch?v=${r.video}" target="_blank" rel="noopener">Δες βίντεο στο YouTube</a></p><p class="small">${r.videoNote ? esc(r.videoNote) + ' ' : ''}Ποσότητες, βήματα και χρόνους κράτα από τη συνταγή.</p>
 <p><b>Για αλλαγή:</b> ${esc(r.tip)}</p>
 <p class="small">${keeps(r)} Αρχική συνταγή: ${link(r.source_name, r.source_url)}.</p>`;
@@ -585,7 +588,7 @@ function cookSheet() {
   const where = f => q ? q.uses.filter(f).sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + WHEN[u.slot]).join(', ') : '', cold = u => u.age > r.keeps_days || r.keeps_days > 5, fridge = where(u => u.age && !cold(u)), frozen = where(cold), eatNow = q?.uses.find(u => !u.age && !cold(u));
   const view = i === 0 ? `<p class="small">Για ${n} μερίδες. <span id="got">${got}</span> από ${r.ingredients.length} έτοιμα.</p><div class="group">${list}</div>`
     : i > N ? `<h3>Μοίρασέ το σε ${n} μερίδες</h3><div class="group say">${q ? `${eatNow ? `<p><b>Για σήμερα${WHEN[eatNow.slot]}:</b> ${PEOPLE} μερίδες.</p>` : ''}${fridge ? `<p><b>Στο ψυγείο:</b> ${fridge}.</p>` : ''}${frozen ? `<p><b>Στην κατάψυξη:</b> ${frozen}.</p>` : ''}${r.rice && q.uses.some(u => u.age > 1 && !cold(u)) ? '<p><b>Το ρύζι</b> για μετά την επόμενη μέρα πάει στην κατάψυξη.</p>' : ''}` : ''}<p>${keeps(r)}</p></div>`
-    : `<p class="stp">${esc(r.steps[i - 1])}</p>${k !== 1 ? `<p class="small">Όσα νούμερα γράφει το βήμα (νερό, αυγά, τάπερ) είναι για ${r.portions} μερίδες. Μαγειρεύεις ${n}: βάλε αναλογικά.</p>` : ''}${timesIn(r.steps[i - 1]).map((t, j) => c.timers.some(z => z.r === c.r && z.s === i && z.j === j) ? '' : `<button type="button" class="btn wide" data-timer="${j}">Χρονόμετρο: ${t.text}</button>`).join('')}`;
+    : `<p class="stp">${esc(amt(r.steps[i - 1], k))}</p>${timesIn(r.steps[i - 1]).map((t, j) => c.timers.some(z => z.r === c.r && z.s === i && z.j === j) ? '' : `<button type="button" class="btn wide" data-timer="${j}">Χρονόμετρο: ${t.text}</button>`).join('')}`;
   return `<header class="band">${names.length > 1 ? seg('dish', c.r, names.map(z => [z, short(z)]), 'Τι μαγειρεύεις') : ''}<p class="day">${esc(r.name)}</p><h2 id="sheetTitle">${i === 0 ? 'Μάζεψε τα υλικά' : i > N ? 'Έτοιμο' : `Βήμα ${i} από ${N}`}</h2><div class="dots" aria-hidden="true">${r.steps.map((_, j) => `<i${j < i ? ' class="y"' : ''}></i>`).join('')}</div></header>
 <div class="pad">${c.timers.map((t, j) => `<div class="tm"><b data-end="${t.end}" data-done="Τέλος"></b><span>${t.r === c.r ? 'Βήμα' : esc(short(t.r)) + ', βήμα'} ${t.s}<small>${t.text}</small></span><button type="button" data-tmore="${j}" aria-label="Ένα λεπτό ακόμη">+1′</button><button type="button" data-tstop="${j}" aria-label="Κλείσε το χρονόμετρο">${TICK}</button></div>`).join('')}${view}
 ${i > 0 && i <= N ? `<details class="ings"><summary>Υλικά</summary>${list}</details>` : ''}${i === 0 ? `<p class="small">${navigator.wakeLock ? 'Η οθόνη μένει αναμμένη όσο μαγειρεύεις, για να ακούς τα χρονόμετρα.' : 'Αυτή η συσκευή μπορεί να σβήνει την οθόνη, και τότε τα χρονόμετρα δεν ακούγονται.'}</p>` : ''}</div>
