@@ -25,6 +25,7 @@ window.claude = {
   backup: {
     file: () => new File([JSON.stringify({ app: KEY, data: all() })], `gymnastiki-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' }),
     count: () => Object.keys(all()).length,
+    last: () => localStorage.getItem('gym-backup'), kept: () => localStorage.setItem('gym-backup', new Date().toLocaleDateString('sv')), // the day of the last copy, outside the data
     async restore(file) { // adds to what is here, nothing newer is lost
       const b = JSON.parse(await file.text()), good = b.app === KEY && b.data && Object.entries(b.data).every(([k, v]) => /^(logs|measures|labs|state)\/[\w\-]+$/.test(k) && v && typeof v === 'object');
       if (!good) throw new Error('not a backup');
