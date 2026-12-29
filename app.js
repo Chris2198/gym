@@ -348,13 +348,42 @@ function meaning() {
   return `<p>${say(one)}</p><p>${say(two)}</p>${summary()}`;
 }
 const phone = window.claude?.backup; // only in the phone version (phone/store.js)
-const howTo = () => `<section class="wrap cols"><div><h2>Κάθε πότε</h2><ul class="group rules"><li><b>Βάρος:</b> 2 με 3 φορές την εβδομάδα.</li><li><b>Μέση:</b> μία φορά τον μήνα, με μεζούρα.</li><li><b>Λίπος και μύες:</b> μία φορά τον μήνα. Αλλαγή 1 ή 2 μονάδων μπορεί να είναι λάθος της ζυγαριάς.</li></ul></div>
+const howTo = () => `<section class="wrap cols"><div><h2>Κάθε πότε</h2><ul class="group rules"><li><b>Βάρος:</b> 2 με 3 φορές την εβδομάδα.</li><li><b>Μέση:</b> μία φορά τον μήνα, με μεζούρα.</li><li><b>Λίπος και μύες:</b> μία φορά τον μήνα. Αλλαγή 1 ή 2 μονάδων μπορεί να είναι λάθος της ζυγαριάς.</li><li><b>Ύπνος:</b> κάθε πρωί, πότε κοιμήθηκες και πότε ξύπνησες.</li></ul></div>
 <div><h2>Για να συγκρίνονται σωστά</h2><ul class="group rules"><li><b>Ίδια ζυγαριά</b> κάθε φορά.</li><li><b>Ίδια ώρα:</b> πρωί, μετά την τουαλέτα, πριν φας και πιεις.</li><li><b>Όχι μετά από προπόνηση.</b></li><li><b>Η μεζούρα στο ύψος του αφαλού,</b> οριζόντια, με την κοιλιά χαλαρή, αφού βγάλεις αέρα. Μέτρα δύο φορές και κράτα τον μέσο όρο.</li></ul></div></section>`;
+// Sleep (owner 28/12, K46): state/sleep-<the day he woke up> = { bed, wake } as HH:MM. One night for each morning: a second one corrects it
+const SLEEP = { bed: '22:00', wake: '05:30' }; // the first time: the hours he gave on 25/12 (ΠΡΟΔΙΑΓΡΑΦΕΣ)
+const mins = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const slept = r => (mins(r.wake) - mins(r.bed) + 1440) % 1440; // over midnight: 22:00 to 05:30 is 7 hours 30
+const hm = m => `${Math.floor(m / 60)} ${Math.floor(m / 60) === 1 ? 'ώρα' : 'ώρες'}${m % 60 ? ' ' + String(m % 60).padStart(2, '0') + '′' : ''}`;
+const nights = () => Object.keys(S.state).filter(k => /^sleep-\d{4}-\d\d-\d\d$/.test(k)).map(k => ({ ...S.state[k], date: k.slice(6) })).sort((a, b) => a.date < b.date ? 1 : -1); // the newest first
+function sleepTop() {
+  const r = nights()[0], m = r && slept(r);
+  return `<div class="row"><h1>Ύπνος</h1><button type="button" class="main light" data-sleep="">+ Ύπνος</button></div>${r ? `<div class="big"><b>${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}</b><p>ώρες ύπνου<br>κοιμήθηκες ${esc(r.bed)}, ξύπνησες ${esc(r.wake)} ${r.date === today() ? 'σήμερα' : 'στις ' + (r.date.slice(0, 4) === today().slice(0, 4) ? dmy : dmyy)(r.date)}</p></div>` : `<div class="empty"><p>${S.ready ? 'Δεν έχεις γράψει ακόμη ύπνο. Κάθε πρωί πατάς «+ Ύπνος» και γράφεις πότε κοιμήθηκες και πότε ξύπνησες.' : 'Φορτώνω τα στοιχεία σου…'}</p></div>`}`;
+}
+function sleepView() { // the average of the nights of the last 7 days, against 7 hours or more (CDC, in «ΓΙΑΤΙ ΕΤΣΙ»)
+  const l = nights(), week = l.filter(r => r.date > addDays(today(), -7)), avg = week.length ? Math.round(week.reduce((a, r) => a + slept(r), 0) / week.length) : 0, fine = avg >= 420, few = allRecs ? l : l.slice(0, 7);
+  return `<section class="wrap cols"><div>${week.length ? `<div class="goals"><div class="goal ${fine ? 'ok' : 'off'}"><span>Μέσος όρος 7 ημερών</span><b>${hm(avg)}</b><small>${fine ? 'μέσα στον στόχο' : 'έξω από τον στόχο'}, ${week.length === 1 ? '1 νύχτα' : week.length + ' νύχτες'}</small></div><div class="goal"><span>Στόχος</span><b>7 ώρες</b><small>ή περισσότερες</small></div></div>` : ''}</div>
+<div>${l.length ? `<h2>Όλες οι νύχτες</h2><ul class="group recs">${few.map(r => `<li><button type="button" data-sleep="${r.date}"><span><b>${dmyy(r.date)}</b><span>${esc(r.bed)} – ${esc(r.wake)}</span><span>${hm(slept(r))}</span></span>${GO}</button></li>`).join('')}</ul>${l.length > few.length ? `<button type="button" class="text" data-all>Δείξε και τις ${l.length}</button>` : ''}` : ''}</div></section>`;
+}
+function sleepSheet(date) { // a new night, ready with the hours of the last one, or the correction of a night
+  const r = date && S.state['sleep-' + date], v = r || nights()[0] || SLEEP;
+  return `<h2 id="sheetTitle">${r ? 'Διόρθωση' : 'Ύπνος'}</h2>${r ? `<p class="sub">Ξύπνησες ${WDacc[wd(date)]} ${dmyy(date)}</p>` : ''}<form id="sleepForm" data-date="${r ? date : ''}" novalidate>${r ? '' : `<label class="f">Μέρα<input id="sDate" type="date" min="${START}" max="${today()}" value="${today()}"><small>Η μέρα που ξύπνησες</small></label>`}
+<div class="grid2"><label class="f">Κοιμήθηκα<input id="sBed" type="time" value="${esc(v.bed)}"></label><label class="f">Ξύπνησα<input id="sWake" type="time" value="${esc(v.wake)}"></label></div>
+<p class="err" id="sErr" role="alert"></p><button class="main wide">Αποθήκευση</button>${r ? `<button type="button" class="text mid" data-sleepdel="${date}">Σβήσε τη νύχτα</button>` : ''}</form>`;
+}
+async function saveSleep(f) {
+  const date = f.dataset.date || $('#sDate').value, bed = $('#sBed').value.slice(0, 5), wake = $('#sWake').value.slice(0, 5), err = t => { $('#sErr').textContent = t; }, hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!isDate(date) || date < START || date > today()) return err(`Διάλεξε μέρα από τις ${dmyy(START)} ως σήμερα.`);
+  if (!hhmm.test(bed) || !hhmm.test(wake)) return err('Γράψε πότε κοιμήθηκες και πότε ξύπνησες.');
+  const m = slept({ bed, wake });
+  if (!m || m > 840) return err(`Έλεγξε τις ώρες: βγαίνουν ${hm(m)} ύπνου.`); // the same hour twice, or the two swapped (05:30 to 22:00)
+  if (await save('state', 'sleep-' + date, { bed, wake })) { closeSheet(); renderMeasure(); toast('Αποθηκεύτηκε.'); }
+}
 function renderMeasure() {
   const v = measureView, L = v === 'labs' ? 'labs' : 'measures';
-  $('#metriseis').innerHTML = `<header class="band"><div class="wrap">${seg('measure', v, [['measures', 'Σώμα'], ['labs', 'Αίμα'], ['how', 'Οδηγίες']], 'Μέρος των μετρήσεων')}
-${v === 'how' ? '<h1>Οδηγίες</h1><p class="lead">Πότε και πώς μετράς.</p>' : `<div class="row"><h1>${S[L].length ? esc(field(L).name) : v === 'labs' ? 'Αναλύσεις αίματος' : 'Μετρήσεις'}</h1>${v === 'labs' ? '<button type="button" class="main light" data-add="labs">Νέα ανάλυση</button>' : '<button type="button" class="main light" data-weigh>+ Βάρος</button>'}</div>${hero(L)}`}</div></header>
-${v === 'how' ? howTo() : v === 'labs' ? `<section class="wrap cols"><div>${S.labs.length ? tiles('labs') : ''}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div><div>${S.labs.length ? '<h2>Όλες οι αναλύσεις</h2>' : ''}${records('labs')}</div></section>`
+  $('#metriseis').innerHTML = `<header class="band"><div class="wrap">${seg('measure', v, [['measures', 'Σώμα'], ['labs', 'Αίμα'], ['sleep', 'Ύπνος'], ['how', 'Οδηγίες']], 'Μέρος των μετρήσεων')}
+${v === 'how' ? '<h1>Οδηγίες</h1><p class="lead">Πότε και πώς μετράς.</p>' : v === 'sleep' ? sleepTop() : `<div class="row"><h1>${S[L].length ? esc(field(L).name) : v === 'labs' ? 'Αναλύσεις αίματος' : 'Μετρήσεις'}</h1>${v === 'labs' ? '<button type="button" class="main light" data-add="labs">Νέα ανάλυση</button>' : '<button type="button" class="main light" data-weigh>+ Βάρος</button>'}</div>${hero(L)}`}</div></header>
+${v === 'how' ? howTo() : v === 'sleep' ? sleepView() : v === 'labs' ? `<section class="wrap cols"><div>${S.labs.length ? tiles('labs') : ''}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div><div>${S.labs.length ? '<h2>Όλες οι αναλύσεις</h2>' : ''}${records('labs')}</div></section>`
     : `<section class="wrap cols"><div>${S.ready ? `<h2>Τι σημαίνει</h2><div class="group say">${meaning()}</div>` : ''}${S.measures.length ? tiles('measures') : ''}<button type="button" class="btn wide" data-add="measures">Νέα πλήρης μέτρηση</button></div>
 <div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ασφαλείας</h2><div class="group say"><p>Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο κάθε εβδομάδα στο OneDrive: πατάς «Κράτα αντίγραφο», μετά «Αποθήκευση στα Αρχεία», και διαλέγεις τον φάκελο OneDrive › Claude Code › Γυμναστικη και διατροφη › Αντιγραφα κινητου.</p>${phone.last() ? `<p>Τελευταίο αντίγραφο: ${longDay(phone.last())}.</p>` : ''}<button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
   drawCharts();
@@ -710,7 +739,7 @@ async function toggleWork() { // «Έγινε σήμερα» in the morning at w
 const sheet = $('#sheet'); let open = null;
 function showSheet(type, a, b) {
   calmExercise(); open = [type, a, b];
-  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet }[type](a, b)}`;
+  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet, sleep: sleepSheet }[type](a, b)}`;
   sheet.className = 's-' + type; sheet.open ? $('.close').focus({ preventScroll: true }) : sheet.showModal();
   sheet.scrollTop = 0; const s = $('.strip'), c = $('.strip [aria-current]'); if (c) s.scrollLeft = c.offsetLeft - (s.clientWidth - c.clientWidth) / 2; bar(); toButton();
 }
@@ -774,6 +803,8 @@ document.addEventListener('click', async e => {
   if (d.add) return showSheet('rec', d.add, '');
   if (d.edit) { const [l, id] = d.edit.split(':'); return showSheet('rec', l, id); }
   if (d.del) { const [l, id] = d.del.split(':'), m = S[l].find(q => q.id === id); if (m && await save(l, id, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η εγγραφή της ' + dmyy(m.date) + '.', () => save(l, id, m).then(renderAll)); } return; }
+  if ('sleep' in d) return showSheet('sleep', d.sleep);
+  if (d.sleepdel) { const k = 'sleep-' + d.sleepdel, r = S.state[k]; if (r && await save('state', k, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η νύχτα της ' + dmyy(d.sleepdel) + '.', () => save('state', k, { bed: r.bed, wake: r.wake }).then(renderAll)); } return; }
   // food
   if (d.food) { foodView = d.food; return keep(renderFood); }
   if (d.mday) { day = +d.mday; return keep(renderFood); }
@@ -807,7 +838,7 @@ document.addEventListener('click', async e => {
     try { await navigator.clipboard.writeText(shopOf(pots()).list.map(a => a.name + '\n' + a.items.map(q => '- ' + q.n + ' ' + q.q).join('\n')).join('\n\n')); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
   }
 });
-document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther, actForm: saveAct, dayNoteForm: saveDayNote })[e.target.id]?.(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther, actForm: saveAct, dayNoteForm: saveDayNote, sleepForm: saveSleep })[e.target.id]?.(e.target); });
 document.addEventListener('change', async e => {
   if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(!n ? 'Τα είχες ήδη όλα.' : n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
   const d = e.target.dataset || {};
