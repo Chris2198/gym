@@ -172,7 +172,7 @@ window.claude = {
           const line = /^sets\/[^/]+/.exec(i)?.[0] || i; if (q[line].length > 2 && !live(old[line]) && !come.includes(line)) continue;
           p[i] = old[i] && !live(old[i]) ? [next(old), ...q[i].slice(1)] : q[i];
         }
-        const r = view(k, p); if (!eq(r, a[k])) count++; if (!eq(p, old)) { a['~'].p[k] = p; a['~'].dirty[k] = 1; a[k] = r; }
+        const r = view(k, p); if (!eq(r, a[k])) count++; if (!eq(p, old)) { a['~'].p[k] = p; a['~'].dirty[k] = 1; r ? a[k] = r : delete a[k]; }
       }
       put(a); return count;
     }
