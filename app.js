@@ -47,9 +47,9 @@ async function connect() {
   const sub = (name, q, put) => {
     let first = true;
     q.onSnapshot(s => {
-      put(s.docs.map(d => ({ id: d.id, ...d.data() })));
+      const c = cooking(); put(s.docs.map(d => ({ id: d.id, ...d.data() })));
       if (first && !s.metadata.fromCache) { first = false; if (!--left) { clearTimeout(slow); offline(''); S.ready = true; } }
-      renderAll();
+      renderAll(); if (open?.[0] === 'cook' && cooking() !== c) cook() ? sameCook() : closeSheet();
     }, () => { clearTimeout(slow); offline('Χάθηκε η σύνδεση με τα αποθηκευμένα στοιχεία. Κλείσε και άνοιξε ξανά τη σελίδα.'); S.ready = false; });
   };
   const mine = (name, docs) => docs.filter(d => !busy[name + '/' + d.id]).concat((name === 'state' ? Object.values(S.state) : S[name]).filter(d => busy[name + '/' + d.id]));
@@ -107,8 +107,8 @@ function stayOn() {
 }
 // A phone keeps the page open for days: on another day it shows that day, and a tap made for the old screen does not count
 let opened = today();
-function newDay() { if (opened === today()) return false; opened = today(); pickedDay = day = shopSel = progMonth = foodMonth = null; calmExercise(); renderAll(); return true; }
-document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); } });
+function newDay() { if (opened === today()) return false; opened = today(); pickedDay = seen = day = shopSel = progMonth = foodMonth = null; calmExercise(); renderAll(); return true; }
+document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); phone?.renew(!open && !rest && !cook() && !unfinished()); } });
 const stove = () => cook()?.timers || [];
 function tick() {
   const now = Date.now();
@@ -131,7 +131,7 @@ function bar() { // at the foot of the open sheet, or above the tabs
 let pickedDay = null, morning = 'floor', trainView = 'day';
 const training = () => S.state.training || {};
 const unfinished = () => { const l = S.logs.filter(q => q.date === today() && DAYS.some(d => d.id === q.day)).sort((a, b) => (b.at || 0) - (a.at || 0))[0], t = training().last; return l && !(t?.date === today() && t.day === l.day) && l.day; }; // the phone may reload the page in the middle of a workout
-const curDay = () => DAYS.find(d => d.id === (pickedDay || unfinished() || training().next)) || DAYS[0];
+const curDay = () => DAYS.find(d => d.id === (seen?.day || pickedDay || unfinished() || training().next)) || DAYS[0];
 const logsOf = ex => S.logs.filter(l => l.ex === ex && isDate(l.date) && Array.isArray(l.sets)).sort((a, b) => a.date < b.date ? 1 : -1);
 const lastBefore = (ex, date) => logsOf(ex).find(l => l.date < date);
 const nowLog = ex => S.logs.find(l => l.id === today() + '_' + ex), nowSets = ex => nowLog(ex)?.sets || [];
@@ -140,7 +140,9 @@ const setsText = (l, ex) => {
   return kg.length === 1 ? `${kg[0] == null ? '' : nf(kg[0], 2) + ' kg × '}${l.sets.map(s => nf(s.reps) + u).join(', ')}` : l.sets.map(s => `${s.kg == null ? '' : nf(s.kg, 2) + ' × '}${nf(s.reps)}${u}`).join(', ');
 };
 // The day's list with today's changes. slot: the exercise of the programme, x: what is done in its place
-const listOf = d => { const a = S.state.alt, sw = a?.date === today() ? a.swaps : {}; return d.list.map(x => { const q = (ALT[x[0]] || []).find(q => q[0] === sw[d.id + ':' + x[0]]); return { slot: x[0], x: q ? q[1] ? q : [q[0], x[1], x[2], x[3]] : x }; }); };
+let seen = null; // the workout, and today's other exercises, as he saw them when he began to write in the open one. What comes from elsewhere waits until he closes it
+const swapsNow = () => seen?.swaps || (S.state.alt?.date === today() ? S.state.alt.swaps : {});
+const listOf = d => { const sw = swapsNow(); return d.list.map(x => { const q = (ALT[x[0]] || []).find(q => q[0] === sw[d.id + ':' + x[0]]); return { slot: x[0], x: q ? q[1] ? q : [q[0], x[1], x[2], x[3]] : x }; }); };
 const nextOf = (ex, d = curDay()) => { const L = listOf(d), at = L.findIndex(q => q.x[0] === ex); return [...L.slice(at + 1), ...L.slice(0, at)].find(q => nowSets(q.x[0]).length < q.x[1])?.x[0]; }; // the next exercise with sets left
 const mate = (ex, d) => { const L = listOf(d), i = L.findIndex(q => q.x[0] === ex), j = d.list[i]?.[4]?.pair ? i + 1 : d.list[i - 1]?.[4]?.pair ? i - 1 : -1; return L[j] && { ex: L[j].x[0], n: L[j].x[1], second: j < i }; }; // a super set: pair: 1 on the first of two, and it stays when another exercise takes a place
 const comesNext = (ex, d) => { const n = listOf(d).find(q => q.x[0] === ex)?.x[1], k = nowSets(ex).length; return k < n ? `σετ ${k + 1} από ${n}` : EX[nextOf(ex, d)]?.name; };
@@ -188,7 +190,8 @@ ${trainView === 'day' ? `<div class="hero"><div><h1>${esc(d.name)}</h1><p class=
 }
 
 // ---------- An open exercise: first the sets, then how it is done ----------
-let edit = null, draft = null, extra = false, panel = null; // the set being corrected, numbers typed but not saved, one more set, 'alt' or 'note'
+const ID = Symbol.for('set'); // the name that the phone version gives to every set (phone/store.js)
+let edit = null, held = null, draft = null, extra = false, panel = null; // the set being corrected: its place and its name, numbers typed but not saved, one more set, 'alt' or 'note'
 const calmExercise = () => { edit = draft = panel = null; extra = false; };
 function suggest(ex, i) { // the numbers that wait in the boxes: the last time's, and today's own changes carried on
   const p = planOf(ex), now = nowSets(ex), prev = lastBefore(ex, today()), L = prev?.sets || [], at = k => L[Math.min(k, L.length - 1)], up = barbell.includes(ex) && topped(ex, prev);
@@ -197,10 +200,10 @@ function suggest(ex, i) { // the numbers that wait in the boxes: the last time's
 }
 function logView(ex) {
   const e = EX[ex], d = curDay(), L = listOf(d), at = L.findIndex(q => q.x[0] === ex), { slot, x: p } = L[at], n = p[1], sets = nowSets(ex), prev = lastBefore(ex, today()), u = e.unit === 's' ? '″' : '';
-  const cur = edit ?? (sets.length < n || extra ? sets.length : null), txt = s => (s.kg == null ? '' : nf(s.kg, 2) + '\u00a0×\u00a0') + nf(s.reps) + u, val = v => typeof v === 'string' ? v : Number.isFinite(v) ? nf(v, 2) : '';
+  const cur = edit ?? (sets.length < n || extra || draft ? sets.length : null), txt = s => (s.kg == null ? '' : nf(s.kg, 2) + '\u00a0×\u00a0') + nf(s.reps) + u, val = v => typeof v === 'string' ? v : Number.isFinite(v) ? nf(v, 2) : '';
   const note = S.state.notes?.text?.[ex] || '', opts = others(d, slot);
   const card = i => {
-    const v = draft?.ex === ex && draft.i === i ? draft : edit === null ? suggest(ex, i) : sets[i], was = prev?.sets[i];
+    const v = { ...(edit === null ? suggest(ex, i) : sets[i]), ...draft }, was = prev?.sets[i];
     return `<form class="card" id="logForm" novalidate><p class="nowt"><b>${edit === null ? `Σετ ${i + 1} από ${Math.max(n, i + 1)}` : `Διόρθωση στο σετ ${i + 1}`}</b><span>${was ? 'Τελευταία φορά ' + txt(was) : prev ? '' : 'Πρώτη φορά'}</span></p>
 ${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${barbell.includes(ex) ? 'σήμερα +2,5 kg.' : 'βάλε το επόμενο βάρος.'}</p>` : ''}<div class="nums">${e.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
 <p class="err" id="logErr" role="alert"></p><button class="main wide" id="ok">${edit === null ? TICK + 'Έγινε' : 'Αποθήκευση'}</button>${edit === null ? '' : '<div class="acts"><button type="button" class="text" data-setdel>Σβήσε το σετ</button><button type="button" class="text" data-setedit="">Άκυρο</button></div>'}</form>`;
@@ -218,10 +221,11 @@ function strip(ex) {
   const d = curDay(), L = listOf(d);
   return `<p class="day"><b>${esc(d.name)}</b> Άσκηση ${L.findIndex(q => q.x[0] === ex) + 1} από ${L.length}${elapsed()}</p><div class="strip" role="group" aria-label="Οι ασκήσεις της ημέρας">${L.map(({ x }) => { const k = nowSets(x[0]).length; return `<button type="button" data-ex="${x[0]}"${x[0] === ex ? ' aria-current="true"' : ''} aria-label="${esc(EX[x[0]].name)}, ${k} από ${x[1]} σετ">${still(x[0], .85)}${k >= x[1] ? `<i>${TICK}</i>` : ''}</button>`; }).join('')}</div>`;
 }
+const histView = ex => { const h = logsOf(ex).filter(l => l.date < today()).slice(0, 12); return h.length ? `<summary>Ιστορικό</summary><ul>${h.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul>` : ''; };
 function exSheet(ex, info) {
-  const e = EX[ex], p = !info && listOf(curDay()).find(q => q.x[0] === ex)?.x, hist = logsOf(ex).filter(l => l.date < today()).slice(0, 12);
+  const e = EX[ex], p = !info && listOf(curDay()).find(q => q.x[0] === ex)?.x, h = p && histView(ex);
   return `${p ? `<header class="band" id="strip">${strip(ex)}</header>` : ''}<div class="pad"><h2 id="sheetTitle">${esc(e.name)}${p ? sz(ex) : ''}</h2><p class="sub">${esc(e.en)}${p ? ', ' + planText(p) : ''}</p>
-${p ? `<div id="log" data-ex="${ex}">${logView(ex)}</div>${hist.length ? `<details class="hist"><summary>Ιστορικό</summary><ul>${hist.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul></details>` : ''}` : ''}
+${p ? `<div id="log" data-ex="${ex}">${logView(ex)}</div><details class="hist"${h ? '' : ' hidden'}>${h}</details>` : ''}
 <h3 id="how">Πώς γίνεται</h3><div class="stage">${live(ex)}</div><p class="mus"><i></i>${esc(e.muscles)}</p>
 ${e.video ? `<p><a class="btn" href="https://www.youtube.com/watch?v=${e.video}" target="_blank" rel="noopener">Δες βίντεο, ${e.sec} δευτερόλεπτα</a></p>${e.videoNote ? `<p class="small">${esc(e.videoNote)}</p>` : ''}` : ''}
 <ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
@@ -230,10 +234,13 @@ ${e.video ? `<p><a class="btn" href="https://www.youtube.com/watch?v=${e.video}"
 ${e.photo ? `<figure class="photo"><img src="photos/${e.photo}.jpg" alt="Το μηχάνημα στο γυμναστήριό σου" loading="lazy"><figcaption>Στο γυμναστήριό σου</figcaption></figure>` : ''}</div>`;
 }
 function renderLog() {
-  const box = $('#log'); if (!box) return; const ex = box.dataset.ex, a = document.activeElement, id = a?.id, at = a?.selectionStart;
+  const box = $('#log'); if (!box) return; const ex = box.dataset.ex, a = document.activeElement, id = a?.id, at = a?.selectionStart, to = a?.selectionEnd;
   if (!listOf(curDay()).some(q => q.x[0] === ex)) return closeSheet();
-  const x = $('.strip').scrollLeft; box.innerHTML = logView(ex); $('#strip').innerHTML = strip(ex); $('.strip').scrollLeft = x; const q = id && document.getElementById(id); if (q && box.contains(q)) { q.focus({ preventScroll: true }); if (at != null) q.setSelectionRange(at, at); }
+  if (edit !== null && held) { edit = nowSets(ex).findIndex(s => s[ID] === held); if (edit < 0) { edit = draft = null; extra = false; } } // sets may have come or gone in the meantime: the same one, wherever it stands now
+  const x = $('.strip').scrollLeft, n = $('#note'), t = n && n.value !== n.defaultValue ? n.value : null; box.innerHTML = logView(ex); if (t !== null && $('#note')) $('#note').value = t; $('#strip').innerHTML = strip(ex); $('.strip').scrollLeft = x; const q = id && document.getElementById(id); if (q && box.contains(q)) { q.focus({ preventScroll: true }); if (at != null) q.setSelectionRange(at, to); }
+  const h = histView(ex); $('.hist').innerHTML = h; $('.hist').hidden = !h;
 }
+const keepNote = () => { const n = $('#note'); if (n && n.value !== n.defaultValue) setNote(); }; // a note that he wrote and did not save: it is saved with the set
 const toButton = () => $('#ok')?.scrollIntoView({ block: 'nearest' }); // on a short screen the rest clock may cover it
 async function doSet() {
   const ex = $('#log').dataset.ex, sets = [...nowSets(ex)], i = edit ?? sets.length, kgEl = $('#kg'), kg = kgEl && parse(kgEl.value), r = parse($('#rep').value), sec = EX[ex].unit === 's', err = t => { $('#logErr').textContent = t; };
@@ -241,7 +248,7 @@ async function doSet() {
   if (!(r >= 1 && r <= 600 && Number.isInteger(r))) return err(`${sec ? 'Τα δευτερόλεπτα' : 'Οι επαναλήψεις'} θέλουν ακέραιο αριθμό, π.χ. ${sec ? 30 : 10}.`);
   if (kgEl && kg === null) return err('Γράψε και τα κιλά. Αν δεν είχες βάρος, γράψε 0.');
   if (kgEl && !(kg >= 0 && kg <= 400)) return err('Τα κιλά θέλουν αριθμό από 0 ως 400, π.χ. 62,5.');
-  const fresh = edit === null, typed = [edit, extra, { ex, i, kg: kgEl?.value, reps: $('#rep').value }]; calmExercise();
+  const fresh = edit === null, typed = [edit, extra, { kg: kgEl?.value, reps: $('#rep').value }]; keepNote(); calmExercise();
   sets[i] = kgEl ? { kg, reps: r } : { reps: r };
   const saved = save('logs', today() + '_' + ex, { date: today(), ex, day: curDay().id, at: nowLog(ex)?.at || Date.now(), sets });
   const m = fresh && mate(ex, curDay()), k = m && nowSets(m.ex).length, go = m && k < m.n && sets.length - k === (m.second ? 0 : 1) && m.ex; // a pair done in turn: first, second, first...
@@ -251,14 +258,14 @@ async function doSet() {
   if (!await saved) { if (go) showSheet('ex', ex); [edit, extra, draft] = typed; if (fresh) endRest(); renderLog(); } // the numbers stay in the boxes
 }
 async function delSet() {
-  const ex = $('#log').dataset.ex, old = nowLog(ex), at = edit, sets = old.sets.filter((_, i) => i !== at); calmExercise();
+  const ex = $('#log').dataset.ex, old = nowLog(ex), at = edit, sets = old.sets.filter((_, i) => i !== at); keepNote(); calmExercise();
   if (await save('logs', old.id, sets.length ? { ...old, sets } : null)) toast('Σβήστηκε το σετ.', () => save('logs', old.id, { ...old, sets: (S.logs.find(q => q.id === old.id)?.sets || []).toSpliced(at, 0, old.sets[at]) }).then(renderAll)); // sets done in the meantime stay
   renderAll();
 }
 async function setAlt(v) {
   const [slot, id] = v.split(':'), a = S.state.alt, swaps = a?.date === today() ? { ...a.swaps } : {}, k = curDay().id + ':' + slot;
   id === slot ? delete swaps[k] : swaps[k] = id;
-  if (await save('state', 'alt', { date: today(), swaps })) { showSheet('ex', id); renderTrain(); }
+  if (await save('state', 'alt', { date: today(), swaps })) { if (seen) seen.swaps = swaps; showSheet('ex', id); renderTrain(); }
 }
 async function setNote() {
   const ex = $('#log').dataset.ex, t = $('#note').value.trim(), text = { ...(S.state.notes?.text || {}) }; t ? text[ex] = t : delete text[ex];
@@ -355,6 +362,7 @@ const SLEEP = { bed: '22:00', wake: '05:30' }; // the first time: the hours he g
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 const slept = r => (mins(r.wake) - mins(r.bed) + 1440) % 1440; // over midnight: 22:00 to 05:30 is 7 hours 30
 const hm = m => `${Math.floor(m / 60)} ${Math.floor(m / 60) === 1 ? 'ώρα' : 'ώρες'}${m % 60 ? ' ' + String(m % 60).padStart(2, '0') + '′' : ''}`;
+const asTyped = (q, now) => q.value === q.defaultValue ? now : q.value; // from a form only what he changed in it: the rest as it is now, not as it was when the form opened
 const nights = () => Object.keys(S.state).filter(k => /^sleep-\d{4}-\d\d-\d\d$/.test(k)).map(k => ({ ...S.state[k], date: k.slice(6) })).sort((a, b) => a.date < b.date ? 1 : -1); // the newest first
 function sleepTop() {
   const r = nights()[0], m = r && slept(r);
@@ -372,7 +380,7 @@ function sleepSheet(date) { // a new night, ready with the hours of the last one
 <p class="err" id="sErr" role="alert"></p><button class="main wide">Αποθήκευση</button>${r ? `<button type="button" class="text mid" data-sleepdel="${date}">Σβήσε τη νύχτα</button>` : ''}</form>`;
 }
 async function saveSleep(f) {
-  const date = f.dataset.date || $('#sDate').value, bed = $('#sBed').value.slice(0, 5), wake = $('#sWake').value.slice(0, 5), err = t => { $('#sErr').textContent = t; }, hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const r = S.state['sleep-' + f.dataset.date], date = f.dataset.date || $('#sDate').value, [bed, wake] = [['#sBed', 'bed'], ['#sWake', 'wake']].map(([q, k]) => (r ? asTyped($(q), r[k]) : $(q).value).slice(0, 5)), err = t => { $('#sErr').textContent = t; }, hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (!isDate(date) || date < START || date > today()) return err(`Διάλεξε μέρα από τις ${dmyy(START)} ως σήμερα.`);
   if (!hhmm.test(bed) || !hhmm.test(wake)) return err('Γράψε πότε κοιμήθηκες και πότε ξύπνησες.');
   const m = slept({ bed, wake });
@@ -385,7 +393,7 @@ function renderMeasure() {
 ${v === 'how' ? '<h1>Οδηγίες</h1><p class="lead">Πότε και πώς μετράς.</p>' : v === 'sleep' ? sleepTop() : `<div class="row"><h1>${S[L].length ? esc(field(L).name) : v === 'labs' ? 'Αναλύσεις αίματος' : 'Μετρήσεις'}</h1>${v === 'labs' ? '<button type="button" class="main light" data-add="labs">Νέα ανάλυση</button>' : '<button type="button" class="main light" data-weigh>+ Βάρος</button>'}</div>${hero(L)}`}</div></header>
 ${v === 'how' ? howTo() : v === 'sleep' ? sleepView() : v === 'labs' ? `<section class="wrap cols"><div>${S.labs.length ? tiles('labs') : ''}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div><div>${S.labs.length ? '<h2>Όλες οι αναλύσεις</h2>' : ''}${records('labs')}</div></section>`
     : `<section class="wrap cols"><div>${S.ready ? `<h2>Τι σημαίνει</h2><div class="group say">${meaning()}</div>` : ''}${S.measures.length ? tiles('measures') : ''}<button type="button" class="btn wide" data-add="measures">Νέα πλήρης μέτρηση</button></div>
-<div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ασφαλείας</h2><div class="group say"><p>Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο κάθε εβδομάδα στο OneDrive: πατάς «Κράτα αντίγραφο», μετά «Αποθήκευση στα Αρχεία», και διαλέγεις τον φάκελο OneDrive › Claude Code › Γυμναστικη και διατροφη › Αντιγραφα κινητου.</p>${phone.last() ? `<p>Τελευταίο αντίγραφο: ${longDay(phone.last())}.</p>` : ''}<button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
+<div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ${cloud?.state().on ? 'σε αρχείο' : 'ασφαλείας'}</h2><div class="group say"><p>${cloud?.state().on ? 'Κάθε αλλαγή φεύγει μόνη της σε αντίγραφο: το γράφει η πρώτη γραμμή της οθόνης. Για να δει το Claude την πρόοδό σου, κράτα και ένα αρχείο στο OneDrive:' : 'Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο κάθε εβδομάδα στο OneDrive:'} πατάς «Κράτα αντίγραφο», μετά «Αποθήκευση στα Αρχεία», και διαλέγεις τον φάκελο OneDrive › Claude Code › Γυμναστικη και διατροφη › Αντιγραφα κινητου.</p>${phone.last() ? `<p>Τελευταίο αντίγραφο: ${longDay(phone.last())}.</p>` : ''}<button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
   drawCharts();
 }
 function drawCharts() {
@@ -424,11 +432,11 @@ function recSheet(list, id) {
 <p class="small">${list === 'labs' ? 'Συμπλήρωσε όσα γράφει το χαρτί της ανάλυσης.' : 'Συμπλήρωσε όσα δείχνει η ζυγαριά.'} Τα υπόλοιπα άφησέ τα κενά.</p><p class="err" id="recErr" role="alert"></p><button class="main wide">Αποθήκευση</button>${m ? `<button type="button" class="text mid" data-del="${list}:${esc(m.id)}">Σβήσε την εγγραφή</button>` : ''}</form>`;
 }
 async function saveRec(f) {
-  const list = f.dataset.list, err = $('#recErr'), date = $('#r_date').value, out = { date }; let any = 0;
+  const list = f.dataset.list, m = S[list].find(q => q.id === f.dataset.id), err = $('#recErr'), date = m ? asTyped($('#r_date'), m.date) : $('#r_date').value, out = { date }; let any = 0;
   err.textContent = '';
   if (!isDate(date) || date > today() || date < '1990-01-01') return err.textContent = 'Διάλεξε μια ημερομηνία ως σήμερα.';
   for (const q of T[list].fields) {
-    const v = parse($('#r_' + q.k).value); if (v === null) continue;
+    const el = $('#r_' + q.k), v = m && el.value === el.defaultValue ? m[q.k] ?? null : parse(el.value); if (v === null) continue;
     if (!(v >= q.min && v <= q.max)) { $('#r_' + q.k).focus(); return err.textContent = `${q.name}: γράψε αριθμό από ${nf(q.min)} ως ${nf(q.max)}${q.unit ? ' ' + q.unit : ''}.`; }
     out[q.k] = v; any++;
   }
@@ -592,14 +600,14 @@ function swapSheet(key) {
 <ul class="group recipes one">${list.map(r => `<li><button type="button" class="open" data-setswap="${esc(key)}:${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη, ${r.active_minutes || r.minutes} λεπτά στην κουζίνα</span>${r.good ? '' : '<span class="off">Βγάζει τη μέρα έξω από τους στόχους</span>'}</button></li>`).join('')}</ul>`;
 }
 async function setSwap(v) {
-  const at = v.lastIndexOf(':'), key = v.slice(0, at), id = v.slice(at + 1), old = S.state.menu || {}, swaps = { ...(old.swaps || {}) };
-  id ? swaps[key] = id : delete swaps[key];
-  if (await save('state', 'menu', { swaps })) { closeSheet(); renderFood(); toast(id ? 'Άλλαξε το μενού και η λίστα αγορών.' : 'Γύρισε στο αρχικό.', () => save('state', 'menu', { swaps: old.swaps || {} }).then(renderAll)); }
+  const at = v.lastIndexOf(':'), key = v.slice(0, at), id = v.slice(at + 1), was = S.state.menu?.swaps?.[key], put = q => { const swaps = { ...(S.state.menu?.swaps || {}) }; q ? swaps[key] = q : delete swaps[key]; return save('state', 'menu', { swaps }); };
+  if (await put(id)) { closeSheet(); renderFood(); toast(id ? 'Άλλαξε το μενού και η λίστα αγορών.' : 'Γύρισε στο αρχικό.', () => put(was).then(renderAll)); }
 }
 
 // ---------- Cooking: one step at a time ----------
 // state/cook: { r: the dish on screen, d: { dish: { key, step, have } }, timers: [{ r, s, text, end }], at }. Kept for 12 hours, because a phone may close the page
 const cook = () => { const c = S.state.cook; return c?.d?.[c.r] && R[c.r] && Date.now() - c.at < 432e5 ? c : null; };
+const cooking = () => { const { r, d, timers } = S.state.cook || {}; return JSON.stringify([r, d, timers]); }; // to see if it changed elsewhere while its sheet is open
 function setCook(c) { S.state.cook = { ...c, at: Date.now() }; if (S.ready) save('state', 'cook', S.state.cook); }
 const setDish = (r, patch) => { const c = S.state.cook; setCook({ ...c, r, d: { ...c.d, [r]: { ...c.d[r], ...patch } } }); };
 function startCook(r, key) {
@@ -683,7 +691,7 @@ function foodArch() {
 function daySheet(date, writing) {
   const G = gymLogs(), A = actsOn(date), k = kindsOn(date, G), r = dayRec(date), by = {};
   for (const l of (G[date] || []).sort((a, b) => (a.at || 0) - (b.at || 0))) (by[l.day] ||= []).push(l);
-  const part = (kind, title) => { const l = A.map((a, i) => [a, i]).filter(([a]) => a.k === kind); return l.length ? `<h3>${title}</h3><ul class="group rows">${l.map(([a, i]) => { const t = kind === 'gym' ? DAYS.find(d => d.id === a.day)?.name || 'Γυμναστήριο' : kind === 'work' ? 'Έγινε' : kind === 'cardio' ? cardioName(a) : a.t; return `<li><b>${esc(t)}</b>${a.min ? `<span>${nf(a.min)} λεπτά</span>` : ''}<button type="button" class="text" data-actdel="${date}:${i}" aria-label="Σβήσε: ${esc(t)}">Σβήσε</button></li>`; }).join('')}</ul>` : ''; };
+  const part = (kind, title) => { const l = A.map((a, i) => [a, i]).filter(([a]) => a.k === kind); return l.length ? `<h3>${title}</h3><ul class="group rows">${l.map(([a, i]) => { const t = kind === 'gym' ? DAYS.find(d => d.id === a.day)?.name || 'Γυμναστήριο' : kind === 'work' ? 'Έγινε' : kind === 'cardio' ? cardioName(a) : a.t; return `<li><b>${esc(t)}</b>${a.min ? `<span>${nf(a.min)} λεπτά</span>` : ''}${writing ? '' : `<button type="button" class="text" data-actdel="${date}:${i}" aria-label="Σβήσε: ${esc(t)}">Σβήσε</button>`}</li>`; }).join('')}</ul>` : ''; };
   return `<h2 id="sheetTitle">${longDay(date)}</h2>${k.length ? `<p class="tags">${k.map(x => `<span class="c-${x}">${KIND[x]}</span>`).join('')}</p>` : `<p class="sub">${date === today() ? 'Δεν έχεις γράψει κάτι ακόμα σήμερα.' : 'Δεν έγραψες τίποτα αυτή τη μέρα.'}</p>`}
 ${Object.entries(by).map(([id, l]) => `<h3>${esc(DAYS.find(d => d.id === id).name)} · ${l.length} ${l.length === 1 ? 'άσκηση' : 'ασκήσεις'}</h3><ul class="group rows">${l.map(q => `<li><b>${esc(EX[q.ex].name)}</b><span>${esc(setsText(q, q.ex))}</span></li>`).join('')}</ul>`).join('')}
 ${part('gym', 'Γυμναστήριο χωρίς σετ')}${part('work', 'Πρωί στη δουλειά')}${part('cardio', 'Αερόβιο')}${part('other', 'Άλλο')}
@@ -727,9 +735,9 @@ async function saveAct(f) {
 }
 async function delAct(v) {
   const date = v.slice(0, 10), i = +v.slice(11), r = dayRec(date), a = r.acts[i];
-  if (await saveDay(date, { ...r, acts: r.acts.filter((_, j) => j !== i) })) { showSheet('aday', date); toast('Σβήστηκε.', () => { const n = dayRec(date); saveDay(date, { ...n, acts: (n.acts || []).toSpliced(i, 0, a) }).then(() => { if (open?.[0] === 'aday' && open[1] === date) showSheet('aday', date); }); }); }
+  if (await saveDay(date, { ...r, acts: r.acts.filter((_, j) => j !== i) })) { showSheet('aday', date); toast('Σβήστηκε.', () => { const n = dayRec(date); saveDay(date, { ...n, acts: (n.acts || []).toSpliced(i, 0, a) }).then(() => { if (open?.[0] === 'aday' && open[1] === date && !open[2]) showSheet('aday', date); }); }); }
 }
-async function saveDayNote(f) { const date = f.dataset.date, t = $('#dayNote').value.trim(), r = { ...dayRec(date) }; t ? r.note = t : delete r.note; if (await saveDay(date, r)) showSheet('aday', date); }
+async function saveDayNote(f) { const date = f.dataset.date, r = { ...dayRec(date) }, t = asTyped($('#dayNote'), r.note || '').trim(); t ? r.note = t : delete r.note; if (await saveDay(date, r)) showSheet('aday', date); }
 async function toggleWork() { // «Έγινε σήμερα» in the morning at work; a second tap takes it away
   const d = today(), r = dayRec(d), A = r.acts || [], on = A.some(a => a.k === 'work');
   if (await saveDay(d, { ...r, acts: on ? A.filter(a => a.k !== 'work') : [...A, { k: 'work' }] })) toast(on ? 'Σβήστηκε από το Αρχείο.' : 'Γράφτηκε στο Αρχείο.');
@@ -739,14 +747,56 @@ async function toggleWork() { // «Έγινε σήμερα» in the morning at w
 const sheet = $('#sheet'); let open = null;
 function showSheet(type, a, b) {
   calmExercise(); open = [type, a, b];
-  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet, sleep: sleepSheet }[type](a, b)}`;
+  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet, sleep: sleepSheet, cloud: cloudSheet }[type](a, b)}`; renderCloud();
   sheet.className = 's-' + type; sheet.open ? $('.close').focus({ preventScroll: true }) : sheet.showModal();
   sheet.scrollTop = 0; const s = $('.strip'), c = $('.strip [aria-current]'); if (c) s.scrollLeft = c.offsetLeft - (s.clientWidth - c.clientWidth) / 2; bar(); toButton();
 }
 function closeSheet() { sheet.close(); }
-sheet.addEventListener('close', () => { open = null; $('.sheet-in').innerHTML = ''; calmExercise(); document.body.append($('#toast')); bar(); });
+sheet.addEventListener('close', () => { open = null; $('.sheet-in').innerHTML = ''; calmExercise(); document.body.append($('#toast')); if (seen) { seen = null; keep(renderTrain); } bar(); });
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
-const sameCook = () => { const y = sheet.scrollTop; showSheet('cook'); sheet.scrollTop = y; };
+const again = () => { const y = sheet.scrollTop; showSheet(...open); sheet.scrollTop = y; }, sameCook = () => { const y = sheet.scrollTop; showSheet('cook'); sheet.scrollTop = y; };
+
+// ---------- The automatic copy (owner 30/12): only in the phone version (phone/store.js). The first line of the screen says where it stands ----------
+const cloud = window.claude?.cloud, CLOUD = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.7-9.950 6 6 0 0 1 11.500 1.400A4.300 4.300 0 0 1 17.500 19z"/>';
+const when = t => { const d = iso(new Date(t)); return (d === today() ? '' : dmy(d) + ', ') + new Date(t).toTimeString().slice(0, 5); };
+const cloudNow = s => s.trouble === 'unknown' ? 'Το αντίγραφο σταμάτησε' : !s.wait && s.at ? 'Αποθηκεύτηκε ' + when(s.at) : !s.trouble ? 'Αποθηκεύεται…' : s.wait === 1 ? 'Χωρίς σύνδεση: 1 αλλαγή θα φύγει μόνη της' : `Χωρίς σύνδεση: ${s.wait} αλλαγές θα φύγουν μόνες τους`;
+const cloudAsk = s => !s.on ? navigator.standalone === false ? 'Άνοιξες από το Safari. Πάτα εδώ.' : phone.count() ? 'Δεν υπάρχει αντίγραφο. Πάτα εδώ.' : 'Δεν βλέπεις τα στοιχεία σου; Πάτα εδώ.'
+  : s.trouble === 'unknown' ? 'Το αντίγραφο σταμάτησε. Πάτα εδώ.' : !s.at ? s.trouble && 'Το αντίγραφο δεν ξεκίνησε. Πάτα εδώ.' : s.wait && s.trouble && Date.now() - s.at > 864e5 ? `Τελευταίο αντίγραφο: ${dmy(iso(new Date(s.at)))}. Πάτα εδώ.` : !s.face && !s.code ? 'Το αντίγραφο θέλει ένα βήμα. Πάτα εδώ.' : '';
+function renderCloud() {
+  const el = $('#cloud'); if (!cloud || !el) return; const s = cloud.state(), ask = cloudAsk(s), now = s.on ? cloudNow(s) : '', pic = CLOUD + (ask || s.wait ? '</svg>' : '<path d="M9.500 13.500l2 2 3.500-4"/></svg>');
+  el.hidden = false; el.className = ask ? 'ask' : ''; el.innerHTML = `${pic}<span>${ask || now}</span>`; for (const q of $$('.sync')) q.innerHTML = pic + now;
+  // the open sheet has the buttons that it would have if he opened it now. While one of them works it stays as it is
+  const keys = t => t.match(/data-cloud="\w+"/g) + ''; if (open?.[0] === 'cloud' && !$('.sheet-in [data-cloud]:disabled') && keys($('.sheet-in').innerHTML) !== keys(cloudSheet(open[1]))) showSheet('cloud');
+}
+function cloudSheet(step, err = '') {
+  const s = cloud.state(), btn = (k, t, c = 'main wide') => `<button type="button" class="${c}" data-cloud="${k}">${t}</button>`, page = (h, ...x) => `<h2 id="sheetTitle">${h}</h2>${x.map(t => t[0] === '<' ? t : `<p>${t}</p>`).join('')}<p class="err" role="alert">${esc(err)}</p>`;
+  if (step === 'back') return page('Φέρε τα στοιχεία μου', 'Κοίτα το κινητό για το Face ID, και τα στοιχεία σου γυρίζουν όλα εδώ.', btn('face', 'Με το Face ID'), `<form id="codeForm" novalidate><label class="f">Ή με τον κωδικό ανάγκης<input id="cCode" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="5 ομάδες των 5"></label><button class="btn wide">Με τον κωδικό</button></form>`);
+  if (!s.on && navigator.standalone === false) return page('Άνοιξες από το Safari', 'Το Safari κρατά άλλα στοιχεία από την εφαρμογή. Κλείσε εδώ και άνοιξέ την από το εικονίδιο στην οθόνη του κινητού.', btn('back', 'Φέρε τα στοιχεία μου εδώ', 'btn wide'));
+  if (!s.on) { const fresh = btn('start', 'Ενεργοποίηση', phone.count() ? 'main wide' : 'btn wide'), back = btn('back', 'Φέρε τα στοιχεία μου', phone.count() ? 'btn wide' : 'main wide');
+    return page('Αυτόματο αντίγραφο', 'Κάθε αλλαγή φεύγει μόνη της από το κινητό, μέσα σε 1 με 2 δευτερόλεπτα. Δεν πατάς τίποτα.', 'Αν χαθούν τα στοιχεία σου ή αλλάξεις κινητό, τα φέρνεις όλα πίσω με το Face ID.', 'Φεύγουν κλειδωμένα και το κλειδί το έχεις μόνο εσύ.', ...(phone.count() ? [fresh, '<p class="small mid gap">Το είχες και πριν;</p>', back] : [back, '<p class="small mid gap">Πρώτη φορά;</p>', fresh])); }
+  if (s.trouble === 'unknown') return page('Το αντίγραφο σταμάτησε', 'Ο διακομιστής δεν γνωρίζει πια αυτό το κινητό. Τα στοιχεία σου είναι όλα εδώ. Ενεργοποίησε το αντίγραφο από την αρχή.', btn('start', 'Ενεργοποίηση ξανά'));
+  if (step === 'code') return page('Κωδικός ανάγκης', 'Φέρνει πίσω τα στοιχεία σου αν δεν δουλέψει το Face ID. Φύλαξέ τον έξω από την εφαρμογή, για παράδειγμα στις Σημειώσεις.', `<p class="codebox">${cloud.code()}</p>`, 'Μην τον στείλεις σε κανέναν, ούτε στο Claude.', btn('keep', 'Φύλαξέ τον'));
+  if (step === 'try') return page('Δοκίμασέ το', 'Το κλειδί φτιάχτηκε. Μία δοκιμή τώρα, για να είσαι σίγουρος ότι θα δουλέψει όταν το χρειαστείς.', btn('test', 'Δοκίμασε το Face ID'));
+  const now = '<p class="sync"></p>';
+  if (!s.at) return page('Αυτόματο αντίγραφο', now, 'Ξεκινά μόνο του μόλις υπάρξει σύνδεση. Μετά μένει ένα βήμα, το Face ID.');
+  if (!s.face && !s.code) return page('Ένα βήμα ακόμη', now, 'Βάλε το Face ID για κλειδί. Με αυτό θα φέρεις πίσω τα στοιχεία σου. Το iPhone θα ρωτήσει αν θέλεις να αποθηκεύσεις ένα passkey: πάτα Συνέχεια.', btn('make', 'Βάλε το Face ID'), btn('code', 'Χωρίς Face ID, με κωδικό', 'btn wide'));
+  return page('Αυτόματο αντίγραφο', now, 'Κάθε αλλαγή φεύγει μόνη της. Δεν χρειάζεται να πατάς τίποτα.', `<ul class="group rows"><li><b>Face ID</b><span>${s.face ? 'έτοιμο' : 'δεν μπήκε ακόμη'}</span></li><li><b>Κωδικός ανάγκης</b><span>${s.code ? 'φυλαγμένος' : 'δεν φυλάχτηκε ακόμη'}</span></li></ul>`, ...(s.face ? [] : [btn('make', 'Βάλε το Face ID')]), btn('code', s.code ? 'Δες τον κωδικό' : 'Φύλαξε τον κωδικό', s.code || !s.face ? 'btn wide' : 'main wide'));
+}
+async function doCloud(k, b) { // k: what the button b asks. What goes wrong is written in the same sheet, and the button works again. If he closed it in the meantime, what he opened after it stays
+  b.disabled = true;
+  const here = () => open?.[0] === 'cloud', show = (...a) => { if (here()) showSheet('cloud', ...a); }, say = t => { if (here()) $('.sheet-in .err').textContent = t; };
+  try {
+    if (k === 'start') { await cloud.start(); show(); }
+    else if (k === 'make') { await cloud.make(); show('try'); }
+    else if (k === 'test') { await cloud.test(); show(); toast('Δουλεύει. Τα στοιχεία σου γυρίζουν με το Face ID.'); }
+    else if (k === 'keep') { const text = 'Γυμναστική και διατροφή, κωδικός ανάγκης: ' + cloud.code(); navigator.share ? await navigator.share({ text }) : await navigator.clipboard.writeText(text); cloud.kept(); show(); toast(navigator.share ? 'Φυλάχτηκε.' : 'Αντιγράφηκε. Κόλλησέ τον στις Σημειώσεις.'); }
+    else { k === 'face' ? await cloud.back() : await cloud.type($('#cCode').value); if (here()) closeSheet(); toast('Ήρθαν όλα τα στοιχεία σου.'); }
+  } catch (e) {
+    if (e.name === 'AbortError') return; // closed the share without choosing
+    if (e.message === 'unknown') return k === 'start' ? show('back', 'Υπάρχει ήδη αντίγραφο από πριν. Φέρε το εδώ.') : say(k === 'face' ? 'Αυτό το Face ID δεν έχει αντίγραφο. Δοκίμασε με τον κωδικό.' : 'Ο κωδικός δεν ταιριάζει. Κοίταξέ τον ξανά.');
+    say(e.name === 'NotAllowedError' ? 'Δεν ολοκληρώθηκε. Δοκίμασε ξανά.' : e.message === 'no prf' ? 'Σε αυτό το κινητό το Face ID δεν μπορεί να γίνει κλειδί. Φύλαξε τον κωδικό ανάγκης.' : 'Δεν υπάρχει σύνδεση. Δοκίμασε ξανά.');
+  } finally { b.disabled = false; renderCloud(); }
+}
 
 // ---------- Events ----------
 const tabs = ['programma', 'metriseis', 'diatrofi'];
@@ -754,7 +804,7 @@ const tab = () => tabs.includes(location.hash.slice(1)) ? location.hash.slice(1)
 function route() { for (const t of tabs) $('#' + t).hidden = t !== tab(); for (const a of $$('.tabs a')) a.dataset.tab === tab() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); drawCharts(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 const keep = fn => { const a = document.activeElement, id = a?.id, sel = a && [...(a.attributes || [])].find(q => q.name.startsWith('data-')); const y = scrollY; fn(); const q = id ? document.getElementById(id) : sel && document.querySelector(`[${sel.name}="${CSS.escape(sel.value)}"]`); if (q && q !== document.activeElement && !sheet.open) q.focus({ preventScroll: true }); scrollTo(0, y); };
-function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); renderLog(); bar(); }
+function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); renderLog(); if (open?.[0] === 'fday' || (open?.[0] === 'aday' && !open[2])) again(); bar(); renderCloud(); } // a day of the Archive: its buttons are for what it shows
 function bump(v) { // the − and + beside a number
   const [id, dir] = v.split(':'), el = $('#' + id), e = EX[$('#log')?.dataset.ex], step = id === 'w' ? .1 : id === 'kg' ? e.hand ? 1 : 2.5 : e.unit === 's' ? 5 : 1;
   el.value = nf(Math.max(id === 'rep' ? 1 : 0, (parse(el.value) || 0) + dir * step), 2); el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -770,7 +820,7 @@ document.addEventListener('click', async e => {
   if (d.bump) return bump(d.bump);
   if ('how' in d) return $('#how').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
   if (d.panel) { panel = panel === d.panel ? null : d.panel; renderLog(); if (panel === 'note') $('#note').focus(); return; }
-  if ('setedit' in d) { edit = d.setedit === '' ? null : +d.setedit; draft = null; return renderLog(); }
+  if ('setedit' in d) { edit = d.setedit === '' ? null : +d.setedit; held = nowSets($('#log').dataset.ex)[edit]?.[ID]; draft = null; return renderLog(); }
   if ('setdel' in d) return delSet();
   if ('extra' in d) { extra = true; return renderLog(); }
   if (d.alt) return setAlt(d.alt);
@@ -802,9 +852,9 @@ document.addEventListener('click', async e => {
   if (d.metric) { const [l, k] = d.metric.split(':'); metric[l] = k; return keep(renderMeasure); }
   if (d.add) return showSheet('rec', d.add, '');
   if (d.edit) { const [l, id] = d.edit.split(':'); return showSheet('rec', l, id); }
-  if (d.del) { const [l, id] = d.del.split(':'), m = S[l].find(q => q.id === id); if (m && await save(l, id, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η εγγραφή της ' + dmyy(m.date) + '.', () => save(l, id, m).then(renderAll)); } return; }
+  if (d.del) { const [l, id] = d.del.split(':'), m = S[l].find(q => q.id === id); if (!m) return closeSheet(); if (await save(l, id, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η εγγραφή της ' + dmyy(m.date) + '.', () => save(l, id, m).then(renderAll)); } return; }
   if ('sleep' in d) return showSheet('sleep', d.sleep);
-  if (d.sleepdel) { const k = 'sleep-' + d.sleepdel, r = S.state[k]; if (r && await save('state', k, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η νύχτα της ' + dmyy(d.sleepdel) + '.', () => save('state', k, { bed: r.bed, wake: r.wake }).then(renderAll)); } return; }
+  if (d.sleepdel) { const k = 'sleep-' + d.sleepdel, r = S.state[k]; if (!r) return closeSheet(); if (await save('state', k, null)) { closeSheet(); renderMeasure(); toast('Σβήστηκε η νύχτα της ' + dmyy(d.sleepdel) + '.', () => save('state', k, { bed: r.bed, wake: r.wake }).then(renderAll)); } return; }
   // food
   if (d.food) { foodView = d.food; return keep(renderFood); }
   if (d.mday) { day = +d.mday; return keep(renderFood); }
@@ -826,6 +876,9 @@ document.addEventListener('click', async e => {
   if (d.tmore) { const c = cook(); setCook({ ...c, timers: c.timers.map((t, j) => j === +d.tmore ? { ...t, end: Math.max(t.end, Date.now()) + 6e4 } : t) }); return sameCook(); }
   if (d.tstop) { const c = cook(); setCook({ ...c, timers: c.timers.filter((_, j) => j !== +d.tstop) }); return sameCook(); }
   if ('cookend' in d) return endCook(cook().r);
+  // the automatic copy
+  if (b.id === 'cloud') return showSheet('cloud');
+  if (d.cloud) return d.cloud === 'back' || d.cloud === 'code' ? showSheet('cloud', d.cloud) : doCloud(d.cloud, b);
   if (b.id === 'backup') {
     if (!phone.count()) return toast('Δεν υπάρχουν ακόμη στοιχεία.');
     const file = phone.file();
@@ -838,7 +891,7 @@ document.addEventListener('click', async e => {
     try { await navigator.clipboard.writeText(shopOf(pots()).list.map(a => a.name + '\n' + a.items.map(q => '- ' + q.n + ' ' + q.q).join('\n')).join('\n\n')); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
   }
 });
-document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther, actForm: saveAct, dayNoteForm: saveDayNote, sleepForm: saveSleep })[e.target.id]?.(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); ({ logForm: doSet, noteForm: setNote, weighForm: saveWeight, recForm: saveRec, otherForm: saveOther, actForm: saveAct, dayNoteForm: saveDayNote, sleepForm: saveSleep, codeForm: f => doCloud('type', $('button', f)) })[e.target.id]?.(e.target); });
 document.addEventListener('change', async e => {
   if (e.target.id === 'restoreFile') { const f = e.target.files[0]; e.target.value = ''; try { const n = await phone.restore(f); toast(!n ? 'Τα είχες ήδη όλα.' : n === 1 ? 'Μπήκε 1 εγγραφή.' : `Μπήκαν ${n} εγγραφές.`); } catch { toast('Αυτό το αρχείο δεν είναι αντίγραφο της εφαρμογής.'); } return; }
   const d = e.target.dataset || {};
@@ -848,14 +901,15 @@ document.addEventListener('change', async e => {
   const saved = save('state', key, { done }); keep(renderFood); await saved;
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'kg' || e.target.id === 'rep') { const ex = $('#log').dataset.ex; draft = { ex, i: edit ?? nowSets(ex).length, kg: $('#kg')?.value, reps: $('#rep').value }; }
+  if (e.target.closest('#log')) seen ||= { day: curDay().id, swaps: swapsNow() };
+  if (e.target.id === 'kg' || e.target.id === 'rep') draft = edit === null ? { kg: $('#kg')?.value, reps: $('#rep').value } : { ...draft, [e.target.id === 'kg' ? 'kg' : 'reps']: e.target.value }; // of a set that is there already, only the number that he changed
   if (e.target.id === 'find') { find = e.target.value; $('#recList').innerHTML = recList(); for (const b of $$('[data-kind]')) b.setAttribute('aria-pressed', !find && b.dataset.kind === kind); }
 });
 const ro = new ResizeObserver(() => drawCharts()); ro.observe(document.body);
 
 // ---------- Start ----------
 async function start(back) {
-  renderAll(); route(); connect();
+  renderAll(); route(); connect(); if (cloud) { cloud.onchange = renderCloud; renderCloud(); }
   try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); renderFood(); bar(); }
   catch { $('#diatrofi').innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Δεν φόρτωσε το μενού. Άνοιξε ξανά τη σελίδα.</p></div></header>'; }
   if (back?.open) { try { showSheet(...back.open); for (const [id, v] of back.vals || []) { const q = document.getElementById(id); if (q) { q.value = v; q.dispatchEvent(new Event('input', { bubbles: true })); } } } catch { /* the entry is gone */ } }
