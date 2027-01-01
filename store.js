@@ -92,8 +92,8 @@ async function keys(secret) {
     unlock: async s => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.slice(0, 16)) }, aes, unb64(s.slice(16)))))
   };
 }
-async function post(m, of) { // of: the code that it is about. If the server does not know the one of this phone, the phone says so at once. keepalive: it arrives even if the app closes at once
-  const body = JSON.stringify(m), r = await fetch(SERVER, { method: 'POST', body, keepalive: body.length < 5e4, signal: AbortSignal.timeout(20000) });
+async function post(m, of, to = '') { // of: the code that it is about. If the server does not know the one of this phone, the phone says so at once. keepalive: it arrives even if the app closes at once
+  const body = JSON.stringify(m), r = await fetch(SERVER + to, { method: 'POST', body, keepalive: body.length < 5e4, signal: AbortSignal.timeout(20000) });
   if (r.status === 403) { if (of === code()) { trouble = 'unknown'; note({ lost: 1, open: 0 }); } throw new Error('unknown'); } if (!r.ok) throw new Error('server ' + r.status);
   return r.json();
 }
@@ -104,7 +104,7 @@ const soon = (ms = 0) => { clearTimeout(timer); timer = setTimeout(sync, ms); },
 function sync() {
   clearTimeout(timer); if (!code()) return; if (sending) { again = true; return sending; }
   again = false;
-  sending = talk(code()).then(() => { trouble = ''; pause = 500; }, e => { trouble ||= 'wait'; return e; }).finally(() => { sending = null; tell(); if (trouble === 'wait') soon(pause = Math.min(pause * 2, 30000)); else if (!trouble && (again || waits())) sync(); });
+  sending = talk(code()).then(() => { trouble = ''; pause = 500; knock().catch(() => {}); }, e => { trouble ||= 'wait'; return e; }).finally(() => { sending = null; tell(); if (trouble === 'wait') soon(pause = Math.min(pause * 2, 30000)); else if (!trouble && (again || waits())) sync(); });
   tell(); return sending;
 }
 // first: this phone enters a place that exists already. It only asks, and keeps the code if the server knows it. What it has of its own leaves with the next message
@@ -125,13 +125,13 @@ async function talk(secret, first) {
 const note = v => { const a = all(); a['~'] = { ...a['~'] || fresh(a), ...v }; localStorage.setItem(KEY, JSON.stringify(a)); tell(); };
 // Face ID (a passkey) gives the same secret every time. It opens a second place on the server, where the code of the first one waits
 const face = async () => { const c = await navigator.credentials.get({ publicKey: { challenge: random(32), rpId: location.hostname, userVerification: 'required', extensions: { prf: { eval: { first: te.encode('gym-sync') } } } } }), p = c.getClientExtensionResults().prf?.results?.first; if (!p) throw new Error('no prf'); return keys(p); };
-const enter = async (secret, how) => { while (sending) await sending.catch(() => 0); sending = talk(secret, true); tell(); try { await sending; } finally { sending = null; tell(); if (again) sync(); } trouble = ''; note({ [how]: 1 }); sync(); };
+const enter = async (secret, how) => { while (sending) await sending.catch(() => 0); sending = talk(secret, true); tell(); try { await sending; } finally { sending = null; tell(); if (again) sync(); } trouble = ''; note({ [how]: 1 }); sync(); remind(); };
 const cloud = {
   state: () => { const s = all()['~']; return { on: !!code(), sending: !!sending, trouble, wait: waits(), at: s?.at, face: s?.face, code: s?.code }; },
   async start() { // the code is kept before the first message: if the answer is lost, the next one enters the same place. If the server refuses the new one too, the one that was here comes back: it may know it again
     while (sending) await sending.catch(() => 0); const was = code(); let e = was && await sync(); if (was && !e) return; if (e && e.message !== 'unknown') throw e; // without an answer nothing changes: it still says that it stopped
     const a = all(); a['~'] = { ...fresh(a), lost: was ? 1 : 0, open: 1 }; localStorage.setItem(CODE, Array.from(random(25), b => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b & 31]).join('')); if (!was) trouble = ''; put(a); e = await sync(); const no = e?.message === 'unknown';
-    if (no && was) localStorage.setItem(CODE, was); else if (no) { localStorage.removeItem(CODE); note({ lost: 0 }); } if (e && (was || no)) throw e;
+    if (no && was) localStorage.setItem(CODE, was); else if (no) { localStorage.removeItem(CODE); note({ lost: 0 }); } remind(); if (e && (was || no)) throw e;
   },
   make: () => navigator.credentials.create({ publicKey: { challenge: random(32), rp: { id: location.hostname, name: 'Γυμναστική και διατροφή' }, user: { id: te.encode('gym'), name: 'Γυμναστική και διατροφή', displayName: 'Γυμναστική και διατροφή' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, extensions: { prf: {} } } }),
   async test() { // first of all the server has to know this phone: otherwise Face ID would keep the code of a place that is not there
@@ -149,8 +149,52 @@ const settle = a => { const s = a['~'], left = s ? [...new Set([...Object.keys(s
 sync(); addEventListener('online', sync);
 document.addEventListener('visibilitychange', () => { if (!document.hidden || waits()) sync(); }); // back in the app: what changed elsewhere. Leaving it: what has not left yet
 
+// ---------- Reminders (owner 25/12): the server sends each one at its time, also with the app closed ----------
+// The phone locks every one of them for itself (RFC 8291), so the server and Apple carry them and cannot read them
+const BELL = 'gym-push', bell = () => JSON.parse(localStorage.getItem(BELL) || '{}'), ring = v => localStorage.setItem(BELL, JSON.stringify({ ...bell(), ...v })), P256 = { name: 'ECDH', namedCurve: 'P-256' }; // on, key: the server's, has: the reminders that it holds, rev: the last message to it
+const glue = (...a) => new Uint8Array(a.flatMap(x => [...(typeof x === 'string' ? te.encode(x) : new Uint8Array(x))]));
+const derive = async (secret, salt, info, n) => crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode(info) }, await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']), n * 8);
+async function seal(theirs, auth, text) {
+  const me = await crypto.subtle.generateKey(P256, true, ['deriveBits']), mine = await crypto.subtle.exportKey('raw', me.publicKey), salt = random(16), both = await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, P256, false, []) }, me.privateKey, 256);
+  const one = await crypto.subtle.importKey('raw', both, 'HKDF', false, ['deriveBits']), all = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: auth, info: glue('WebPush: info\0', theirs, mine) }, one, 256);
+  const key = await crypto.subtle.importKey('raw', await derive(all, salt, 'Content-Encoding: aes128gcm\0', 16), 'AES-GCM', false, ['encrypt']), iv = await derive(all, salt, 'Content-Encoding: nonce\0', 12);
+  return b64(glue(salt, [0, 0, 16, 0, 65], mine, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, glue(text, [2]))));
+}
+let plan = [], last, trial = [], busy = null, more = false, late, wait = 1000, wrong = null, drawn, closing;
+const subscribe = async () => { await knock(); return window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bell().key }); };
+const knock = async () => { if (!window.pushManager || bell().key) return; const { key } = await post({ token: (await keys(code())).token }, code(), 'push'); ring({ key }); told(); }; // before the button: after the tap there is no time to ask
+const told = () => { const t = JSON.stringify(push.state()); if (t !== drawn) { drawn = t; push.onchange?.(); } }; // the screen is drawn again only for something it says: not under his finger, after every ✓
+// What is written here and the address that Apple gave have to agree. He closed them and the app closed before that had finished: once more. The phone lost what it had written: he had them open. Until his records are back nobody knows what he did, so nothing comes, and with the records they open by themselves
+const agree = async () => { if (bell().on && code()) return; const sub = await window.pushManager?.getSubscription(); if (!sub) return; if (bell().on === 0) return push.stop(); ring({ on: 1 }); if (!code()) await sub.unsubscribe(); };
+async function remind() { // one message at a time, like the copy. What fails is tried again. Also when the code of the copy comes, changes or goes: the list is the same, and nobody else would send it
+  clearTimeout(late); await agree().catch(() => {}); if (!bell().on || !code()) return told(); more = true; if (busy) return busy;
+  busy = (async () => { while (more) { more = false; wrong = await schedule().catch(e => e); } busy = null; })(); await busy;
+  if (wrong) late = setTimeout(remind, wait = Math.min(wait * 2, 6e4)); else wait = 1000; told();
+}
+async function schedule(items = [...plan, ...trial]) {
+  // Closed in the settings of the iPhone, the address stays, and counts again the moment he opens them there. So the server hears what he does meanwhile too
+  const sub = await window.pushManager.getSubscription() || Notification.permission === 'granted' && await subscribe(); if (!sub) return;
+  const K = await keys(code()), theirs = sub.getKey('p256dh'), auth = sub.getKey('auth'), now = Date.now(), navigate = location.href.split('#')[0] + '#diatrofi';
+  const all = await Promise.all(items.filter(q => q.at > now).map(async q => { const text = JSON.stringify({ web_push: 8030, notification: { title: q.title, body: q.body, tag: String(q.at), navigate } }); return { ...q, text, id: (await K.name([sub.endpoint, b64(theirs), q.at, text].join())).slice(0, 16) }; })), list = all.map(q => q.id);
+  // The name of a reminder comes from all of it, and from the address: what changed has another name. The server answers which ones it has no text for
+  const send = async need => { const rev = Math.max(Date.now(), (bell().rev || 0) + 1); ring({ rev }); return post({ token: K.token, to: sub.endpoint, rev, list, put: await Promise.all(all.filter(q => need.includes(q.id)).map(async q => [q.id, q.at, q.until, await seal(theirs, auth, q.text)])) }, code(), 'push'); };
+  const has = bell().has || []; let r = await send(list.filter(i => !has.includes(i)));
+  if (!r.miss) { ring({ rev: r.rev }); r = await send(list); } // the clock went back: to the server this message was an old one
+  if (r.miss.length) r = await send(r.miss);
+  if (!r.gone && r.key === bell().key) return ring({ has: list });
+  await sub.unsubscribe(); ring({ key: r.key, has: [] }); more = true; // Apple does not know this address any more, or the server is another one: a new address
+}
+const push = {
+  // denied: closed in the settings of the iPhone. It says so only to a page that has asked since it opened, the others hear «default», and then the button says it
+  state() { const here = !!code(), may = window.Notification?.permission; return { can: !!window.pushManager, ready: here && !!bell().key, on: here && !!bell().on && may === 'granted', denied: may === 'denied', wrong: !!wrong }; },
+  plan(list, back) { plan = list; if (!back) drawn = JSON.stringify(push.state()); const t = JSON.stringify(list); if (back || t !== last) { last = t; remind(); } }, // back: he came back to the app. The two are compared again: a ✓ that did not leave, another time zone, an address that Apple forgot
+  async start() { const may = await Notification.requestPermission(); await closing?.catch(() => {}); ring({ on: 1 }); if (may !== 'granted') throw new DOMException('', 'NotAllowedError'); await remind(); }, // closing: he closed them a moment ago, and that has not finished yet. Not allowed: he wants them all the same, and they open by themselves when he allows them in the settings of the iPhone
+  async test() { while (busy) await busy; trial = [{ at: Date.now() + 1e4, until: Date.now() + 6e5, title: 'Δοκιμή', body: 'Οι υπενθυμίσεις δουλεύουν.' }]; await remind(); if (wrong) throw wrong; },
+  stop: () => closing ||= (async () => { ring({ on: 0 }); while (busy) await busy; await schedule([]).catch(() => {}); await (await window.pushManager.getSubscription())?.unsubscribe(); ring({ has: [] }); })().finally(() => { closing = null; }) // offline: Apple says to the server that the address is gone
+};
+
 window.claude = {
-  cloud,
+  cloud, push,
   use: async n => n === 'db' ? db : n === 'user' ? { id: async () => 'me' } : null,
   backup: {
     renew(idle) { newer && idle ? location.reload() : navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }, // he came back to the app

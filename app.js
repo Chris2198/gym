@@ -18,6 +18,7 @@ const today = () => iso(new Date());
 const WD = ['Δευτέρα', 'Τρίτη', 'Τετάρτη', 'Πέμπτη', 'Παρασκευή', 'Σάββατο', 'Κυριακή'];
 const WDacc = ['τη Δευτέρα', 'την Τρίτη', 'την Τετάρτη', 'την Πέμπτη', 'την Παρασκευή', 'το Σάββατο', 'την Κυριακή'];
 const link = (t, u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
+const ios = (en, el) => /^el/i.test(navigator.language) ? el : en; // the names on the iPhone's own screens, in the language that the iPhone speaks
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const span = n => n < 14 ? `${n} ${n === 1 ? 'μέρα' : 'μέρες'}` : `${Math.round(n / 7)} εβδομάδες`;
@@ -108,7 +109,7 @@ function stayOn() {
 // A phone keeps the page open for days: on another day it shows that day, and a tap made for the old screen does not count
 let opened = today();
 function newDay() { if (opened === today()) return false; opened = today(); pickedDay = seen = day = shopSel = progMonth = foodMonth = null; calmExercise(); renderAll(); return true; }
-document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); phone?.renew(!open && !rest && !cook() && !unfinished()); } });
+document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); if (S.ready && F) push?.plan(ahead(), true); phone?.renew(!open && !rest && !cook() && !unfinished()); } });
 const stove = () => cook()?.timers || [];
 function tick() {
   const now = Date.now();
@@ -393,7 +394,7 @@ function renderMeasure() {
 ${v === 'how' ? '<h1>Οδηγίες</h1><p class="lead">Πότε και πώς μετράς.</p>' : v === 'sleep' ? sleepTop() : `<div class="row"><h1>${S[L].length ? esc(field(L).name) : v === 'labs' ? 'Αναλύσεις αίματος' : 'Μετρήσεις'}</h1>${v === 'labs' ? '<button type="button" class="main light" data-add="labs">Νέα ανάλυση</button>' : '<button type="button" class="main light" data-weigh>+ Βάρος</button>'}</div>${hero(L)}`}</div></header>
 ${v === 'how' ? howTo() : v === 'sleep' ? sleepView() : v === 'labs' ? `<section class="wrap cols"><div>${S.labs.length ? tiles('labs') : ''}<p class="small">Η σελίδα κρατά μόνο τις τιμές. Τους στόχους και τη θεραπεία τα αποφασίζει ο γιατρός σου.</p></div><div>${S.labs.length ? '<h2>Όλες οι αναλύσεις</h2>' : ''}${records('labs')}</div></section>`
     : `<section class="wrap cols"><div>${S.ready ? `<h2>Τι σημαίνει</h2><div class="group say">${meaning()}</div>` : ''}${S.measures.length ? tiles('measures') : ''}<button type="button" class="btn wide" data-add="measures">Νέα πλήρης μέτρηση</button></div>
-<div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ${cloud?.state().on ? 'σε αρχείο' : 'ασφαλείας'}</h2><div class="group say"><p>${cloud?.state().on ? 'Κάθε αλλαγή φεύγει μόνη της σε αντίγραφο: το γράφει η πρώτη γραμμή της οθόνης. Για να δει το Claude την πρόοδό σου, κράτα και ένα αρχείο στο OneDrive:' : 'Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο κάθε εβδομάδα στο OneDrive:'} πατάς «Κράτα αντίγραφο», μετά «Αποθήκευση στα Αρχεία», και διαλέγεις τον φάκελο OneDrive › Claude Code › Γυμναστικη και διατροφη › Αντιγραφα κινητου.</p>${phone.last() ? `<p>Τελευταίο αντίγραφο: ${longDay(phone.last())}.</p>` : ''}<button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
+<div><h2>Όλες οι μετρήσεις</h2>${records('measures') || '<p>Εδώ θα μαζεύονται. Πατάς μια εγγραφή για διόρθωση ή διαγραφή.</p>'}</div></section>${phone ? `<section class="wrap"><h2>Αντίγραφο ${cloud?.state().on ? 'σε αρχείο' : 'ασφαλείας'}</h2><div class="group say"><p>${cloud?.state().on ? 'Κάθε αλλαγή φεύγει μόνη της σε αντίγραφο: το γράφει η πρώτη γραμμή της οθόνης. Για να δει το Claude την πρόοδό σου, κράτα και ένα αρχείο στο OneDrive:' : 'Τα στοιχεία σου υπάρχουν μόνο σε αυτό το κινητό. Άνοιγε την εφαρμογή πάντα από το εικονίδιο στην οθόνη: το Safari κρατά χωριστές εγγραφές. Κράτα ένα αντίγραφο κάθε εβδομάδα στο OneDrive:'} πατάς «Κράτα αντίγραφο», μετά «${ios('Save to Files', 'Αποθήκευση στα Αρχεία')}», και διαλέγεις τον φάκελο OneDrive › Claude Code › Γυμναστικη και διατροφη › Αντιγραφα κινητου.</p>${phone.last() ? `<p>Τελευταίο αντίγραφο: ${longDay(phone.last())}.</p>` : ''}<button type="button" class="main wide" id="backup">Κράτα αντίγραφο</button><button type="button" class="text" id="restore">Φέρε στοιχεία από αντίγραφο</button></div><input type="file" id="restoreFile" accept=".json,application/json" hidden></section>` : ''}`}`;
   drawCharts();
 }
 function drawCharts() {
@@ -518,9 +519,35 @@ const AT = { b: '06:00', l: '12:30', s: '16:00', d: '19:00' }, WATER = ['06:00',
 // The extras by the clock too (owner 27/12): fruit and nuts at 10:00, the yoghurt or the bread as the snack, the salad with dinner (the first of two with lunch) and the chocolate after it
 const XAT = { orange: '10:00', apple: '10:00', pear: '10:00', banana: '10:00', kiwi: '10:00', almonds: '10:00', walnuts: '10:00', yog: '16:00', tahinitoast: '16:00', bananatoast: '16:00', salad: '19:00', choc: '19:00' };
 const xAt = (m, j) => m.x[j] === 'salad' && m.x.includes('salad', j + 1) ? AT.l : XAT[m.x[j]];
+const byHour = m => [...m.x.keys()].sort((p, q) => Object.keys(XAT).indexOf(m.x[p]) - Object.keys(XAT).indexOf(m.x[q])); // the fruit before the nuts, the salad before the chocolate
 const extraRow = (x, j, a) => `<li class="meal">${a ? tickBtn('x' + j, a['x' + j], F.extras[x].name) : ''}<div class="open"><b>${esc(F.extras[x].name)}</b></div></li>`;
 const sips = () => S.state['water-' + today()]?.s || []; // the glasses of today, by their place in WATER
 const waterRow = w => `<li class="meal"><button type="button" class="tick" data-water="${w}" aria-pressed="${sips().includes(w)}" aria-label="Το ήπια: νερό, ${WATER[w]}">${TICK}</button><div class="open"><b>Νερό</b><span>1 ποτήρι</span></div></li>`;
+// ---------- Reminders (owner 25/12): 5 minutes before an hour of the menu, for what has no ✓ yet. The phone version sends them (phone/store.js) ----------
+const push = window.claude?.push;
+function ahead() { // today and the next 7 days, at each of the 8 hours: what is still without ✓
+  const P = pots(), out = [];
+  for (let k = 0; k < 8; k++) {
+    const date = addDays(today(), k), i = mod(between(START, date), F.menu.length), m = F.menu[i], a = ateOn(date), drunk = S.state['water-' + date]?.s || [];
+    WATER.forEach((t, w) => {
+      const hour = +new Date(`${date}T${t}:00`), slot = [...'blsd'].find(q => AT[q] === t), dish = slot && !a[slot] && potOf(P, i, slot), more = byHour(m).filter(j => xAt(m, j) === t && !a['x' + j]), cr = t === AT.b && !a.cr;
+      const what = [...(dish ? [R[dish.id].name] : []), ...more.map(j => F.extras[m.x[j]].name), ...(cr ? ['Κρεατίνη'] : []), ...(drunk.includes(w) ? [] : ['1 ποτήρι νερό'])];
+      if (what.length) out.push({ at: hour - 3e5, until: hour + 18e5, title: `${slot && (dish || more.length) ? SLOT[slot] : more.length ? 'Σνακ' : cr ? 'Κρεατίνη' : 'Νερό'} στις ${t}`, body: what.join('\n') });
+    });
+  }
+  return out;
+}
+const pushBtn = (k, t, c = 'btn') => `<button type="button" class="${c}" data-push="${k}">${t}</button>`;
+const pushOffer = s => s.ready && !s.on && !s.denied ? `<div class="note"><b>Υπενθυμίσεις:</b> μία 5 λεπτά πριν από κάθε ώρα, μόνο για ό,τι δεν έχει ✓. ${pushBtn('on', 'Άνοιξέ τες', 'btn wide')}</div>` : ''; // in the menu, until he opens them
+const pushView = s => `<h3>Υπενθυμίσεις</h3>${s.on ? `<p>Ανοιχτές. Έρχεται μία 5 λεπτά πριν από κάθε ώρα του μενού, μόνο για ό,τι δεν έχει ✓. Φτάνει να ανοίγεις την εφαρμογή μία φορά την εβδομάδα.</p>${s.wrong ? '<p>Η τελευταία αλλαγή δεν έφυγε ακόμη. Ξαναδοκιμάζει μόνη της.</p>' : ''}<div class="row">${pushBtn('test', 'Στείλε μου μία τώρα')}${pushBtn('off', 'Κλείσ’ τες')}</div>`
+  : s.denied ? `<p>Είναι κλειστές από το iPhone. Άνοιξε ${ios('Settings › Notifications', 'Ρυθμίσεις › Γνωστοποιήσεις')} › Γυμναστική, και βάλε το «${ios('Allow Notifications', 'Επιτρέπονται γνωστοποιήσεις')}». Μετά γύρνα εδώ.</p>`
+  : s.ready ? `<p>Μία 5 λεπτά πριν από κάθε ώρα του μενού, μόνο για ό,τι δεν έχει ✓. Έρχεται και με την εφαρμογή κλειστή.</p>${pushBtn('on', 'Άνοιξε τις υπενθυμίσεις')}` : `<p>${window.claude.cloud.state().on ? 'Ετοιμάζονται. Θέλουν μία φορά σύνδεση στο ίντερνετ.' : 'Θέλουν πρώτα το αυτόματο αντίγραφο: πάτα την πρώτη γραμμή της οθόνης.'}</p>`}`;
+async function doPush(k, b) {
+  b.disabled = true;
+  try { if (k === 'on') { await push.start(); toast('Ανοιχτές. Η επόμενη θα έρθει στην ώρα της.'); } else if (k === 'test') { await push.test(); toast('Κλείδωσε το κινητό. Έρχεται σε 10 δευτερόλεπτα.'); } else { await push.stop(); toast('Έκλεισαν.'); } }
+  catch (e) { toast(e.name === 'NotAllowedError' ? 'Το iPhone δεν έδωσε άδεια. Στις Οδηγίες γράφει πού ανοίγουν.' : 'Δεν υπάρχει σύνδεση. Δοκίμασε ξανά.'); }
+  b.disabled = false; keep(renderFood);
+}
 function mealRow(P, i, slot, a) {
   const p = potOf(P, i, slot); if (!p) return '';
   const id = dishOf(P, i, slot, a), r = R[id], u = p.uses.find(q => q.i === i && q.slot === slot), main = 'ld'.includes(slot);
@@ -544,9 +571,9 @@ function menuView(P) {
   const cooked = addDays(date, -mod(i - from, 14)); // the Sunday or Wednesday that feeds the chosen day
   const a = early() || date > today() ? null : ateOn(date);
   const cell = q => { const k = q % 7, ck = k === 2 || k === 6; return `<button type="button" data-mday="${q}" aria-pressed="${q === i}" class="${q === todayIdx() ? 'now' : ''}${ck ? ' ck' : ''}" aria-label="${WD[k]} ${dmy(dateOf(q))}${q === todayIdx() ? ', σήμερα' : ''}${ck ? ', μέρα μαγειρέματος' : ''}">${day0(dateOf(q)).getDate()}</button>`; };
-  return `<section class="wrap"><div class="cal" role="group" aria-label="Διάλεξε μέρα">${WD.map(n => `<span aria-hidden="true">${n.slice(0, 2)}</span>`).join('')}${Array.from({ length: 14 }, (_, q) => cell(q)).join('')}</div><p class="small mid"><i class="pan"></i>μέρα που μαγειρεύεις</p>
+  return `<section class="wrap"><div class="cal" role="group" aria-label="Διάλεξε μέρα">${WD.map(n => `<span aria-hidden="true">${n.slice(0, 2)}</span>`).join('')}${Array.from({ length: 14 }, (_, q) => cell(q)).join('')}</div><p class="small mid"><i class="pan"></i>μέρα που μαγειρεύεις</p>${push?.state().can && date === today() ? pushOffer(push.state()) : ''}
 ${early() ? `<p class="note">Το μενού ξεκινά <b>Δευτέρα ${dmy(START)}</b>. Ψωνίζεις και μαγειρεύεις πρώτη φορά την <b>Κυριακή ${dmy(addDays(START, -1))}</b>, και τρως από αυτά ήδη το ίδιο βράδυ.</p>` : ''}</section>
-<section class="wrap cols wide"><div><h2>${a ? 'Τι έφαγα' : 'Τι τρώω'}</h2><ul class="group meals">${[...[...'blsd'].map(q => [AT[q], 0, mealRow(P, i, q, a)]), ...[...m.x.keys()].sort((p, q) => Object.keys(XAT).indexOf(m.x[p]) - Object.keys(XAT).indexOf(m.x[q])).map(j => [xAt(m, j), 0, extraRow(m.x[j], j, a)]), ...(date === today() ? WATER.map((t, w) => [t, 1, waterRow(w)]) : []), [AT.b, 2, `<li class="meal">${a ? tickBtn('cr', a.cr, 'Κρεατίνη', 'Την πήρα') : ''}<div class="open"><b>Κρεατίνη</b><span>3 με 5 γρ., σε νερό ή γιαούρτι</span></div></li>`]].filter(r => r[2]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]).map((r, k, l) => (k && l[k - 1][0] === r[0] ? '' : `<li class="at">${r[0]}</li>`) + r[2]).join('')}${(a?.other || []).map((o, k) => `<li class="meal"><span class="tick on">${TICK}</span><div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες${o.p ? `, ${nf(o.p)} γρ. πρωτεΐνη` : ''}</span></div><button type="button" class="text" data-otherdel="${k}" aria-label="Σβήσε: ${esc(o.t || 'Εκτός μενού')}">Σβήσε</button></li>`).join('')}</ul>${a ? '<button type="button" class="btn wide" data-other>Έφαγα κάτι άλλο</button>' : ''}${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο ${thaw.map(esc).join(' και ')}.</p>` : ''}${late.rice && !late.cold ? '<p class="note"><b>Για το βραδινό:</b> βάλε το πρωί το ρύζι του από την κατάψυξη στο ψυγείο.</p>' : ''}</div>
+<section class="wrap cols wide"><div><h2>${a ? 'Τι έφαγα' : 'Τι τρώω'}</h2><ul class="group meals">${[...[...'blsd'].map(q => [AT[q], 0, mealRow(P, i, q, a)]), ...byHour(m).map(j => [xAt(m, j), 0, extraRow(m.x[j], j, a)]), ...(date === today() ? WATER.map((t, w) => [t, 1, waterRow(w)]) : []), [AT.b, 2, `<li class="meal">${a ? tickBtn('cr', a.cr, 'Κρεατίνη', 'Την πήρα') : ''}<div class="open"><b>Κρεατίνη</b><span>3 με 5 γρ., σε νερό ή γιαούρτι</span></div></li>`]].filter(r => r[2]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]).map((r, k, l) => (k && l[k - 1][0] === r[0] ? '' : `<li class="at">${r[0]}</li>`) + r[2]).join('')}${(a?.other || []).map((o, k) => `<li class="meal"><span class="tick on">${TICK}</span><div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες${o.p ? `, ${nf(o.p)} γρ. πρωτεΐνη` : ''}</span></div><button type="button" class="text" data-otherdel="${k}" aria-label="Σβήσε: ${esc(o.t || 'Εκτός μενού')}">Σβήσε</button></li>`).join('')}</ul>${a ? '<button type="button" class="btn wide" data-other>Έφαγα κάτι άλλο</button>' : ''}${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο ${thaw.map(esc).join(' και ')}.</p>` : ''}${late.rice && !late.cold ? '<p class="note"><b>Για το βραδινό:</b> βάλε το πρωί το ρύζι του από την κατάψυξη στο ψυγείο.</p>' : ''}</div>
 <div><h2>Όλη η μέρα</h2>${goals(t)}<p class="small">Αν φας όλο το μενού. Ανά άτομο, χωρίς το αλάτι που προσθέτεις εσύ.</p></div></section>
 ${cooks.length || preps.length ? cookView(cooks, preps, i === todayIdx() ? `Σήμερα ${verb[1]}` : `${verb[0]} ${WDacc[i % 7]} ${dmy(date)}`, date) : ''}${from === i ? '' : cookView(cooksOf(P, from), prepsOf(P, from), `${cooked < START ? 'Πρώτο μαγείρεμα' : 'Μαγείρεμα'}: ${WD[from % 7]} ${dmy(cooked)}`, cooked)}`;
 }
@@ -578,7 +605,7 @@ const recList = () => { const q = plain(find.trim()), l = F.recipes.filter(r => 
 const recView = () => `<section class="wrap"><label class="f">Ψάξε με όνομα ή υλικό<input id="find" type="search" value="${esc(find)}" autocomplete="off"></label><div class="pills" role="group" aria-label="Είδος">${Object.entries(TYPE).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${!find && k === kind}">${v}</button>`).join('')}</div><ul class="group recipes" id="recList">${recList()}</ul></section>`;
 const tipsView = () => `<section class="wrap cols"><div><h2>Οι στόχοι της ημέρας</h2><ul class="group rules"><li><b>Περίπου ${nf(GOAL.kcal)}</b> θερμίδες</li><li><b>130–175 γρ.</b> πρωτεΐνη</li><li><b>Κάτω από 7%</b> των θερμίδων από κορεσμένα λιπαρά</li><li><b>Τουλάχιστον 30 γρ.</b> φυτικές ίνες</li><li><b>8 ποτήρια</b> νερό, στις ώρες του μενού</li></ul>
 <h3>Κάθε 3 εβδομάδες</h3><p>Αν έχασες πάνω από 1 κιλό, πρόσθεσε μια φέτα ψωμί και ένα φρούτο τη μέρα. Αν πήρες πάνω από 1 κιλό και μεγάλωσε και η μέση, βγάλε το ψωμί με ταχίνι ή τη σοκολάτα. Τις πρώτες 6 εβδομάδες με κρεατίνη, μόνο αν πήρες πάνω από 2. Σου το λένε και οι Μετρήσεις.</p>
-<h3>Την πρώτη εβδομάδα</h3><p>Αν δεν τρως συχνά όσπρια, βάλε τη μισή ποσότητα και πίνε νερό.</p><h3>Νερό</h3><p>Περισσότερο στη ζέστη ή όταν ιδρώνεις, ώστε τα ούρα να είναι ανοιχτό κίτρινο. Αν χάσεις ένα ποτήρι, πίνεις το επόμενο στην ώρα του, όχι δύο μαζί. Μετά τις 19:00 πίνεις όταν διψάς.</p>${phone ? '<p>Οι 8 ώρες του μενού μπαίνουν στο Ημερολόγιο του iPhone, με ειδοποίηση 5 λεπτά πριν από καθεμία.</p><a class="btn" href="ypenthymiseis.ics" target="_blank" rel="noopener">Υπενθυμίσεις στο ημερολόγιο</a><p class="small">Αν δεν έρθει ειδοποίηση: άνοιξε κάθε ώρα στο Ημερολόγιο, βάλε ειδοποίηση 5 λεπτά πριν, και διάλεξε να ισχύει για όλες τις επόμενες.</p>' : ''}</div>
+<h3>Την πρώτη εβδομάδα</h3><p>Αν δεν τρως συχνά όσπρια, βάλε τη μισή ποσότητα και πίνε νερό.</p><h3>Νερό</h3><p>Περισσότερο στη ζέστη ή όταν ιδρώνεις, ώστε τα ούρα να είναι ανοιχτό κίτρινο. Αν χάσεις ένα ποτήρι, πίνεις το επόμενο στην ώρα του, όχι δύο μαζί. Μετά τις 19:00 πίνεις όταν διψάς.</p>${push?.state().can ? pushView(push.state()) : phone ? '<p>Οι 8 ώρες του μενού μπαίνουν στο Ημερολόγιο του iPhone, με ειδοποίηση 5 λεπτά πριν από καθεμία.</p><a class="btn" href="ypenthymiseis.ics" target="_blank" rel="noopener">Υπενθυμίσεις στο ημερολόγιο</a><p class="small">Αν δεν έρθει ειδοποίηση: άνοιξε κάθε ώρα στο Ημερολόγιο, βάλε ειδοποίηση 5 λεπτά πριν, και διάλεξε να ισχύει για όλες τις επόμενες.</p>' : ''}</div>
 <div><h2>Στο ψυγείο και στην κατάψυξη</h2><ul class="group rules"><li><b>Μαγειρεμένο φαγητό:</b> από το ψυγείο ως το μεσημεριανό της μεθεπόμενης μέρας. Μαγειρεύεις Κυριακή, τρως από το ψυγείο ως το μεσημεριανό της Τρίτης. Οι άλλες μερίδες πάνε στην κατάψυξη μόλις κρυώσουν, μέσα σε 1 με 2 ώρες.</li><li><b>Ξεπάγωμα:</b> στο ψυγείο από το προηγούμενο βράδυ. Φάε το μέσα σε 24 ώρες. Αν είναι ακόμη παγωμένο, βάλ’ το στα μικροκύματα στο ξεπάγωμα, αμέσως πριν το ζεστάνεις.</li><li><b>Ρύζι:</b> κρύωσέ το μέσα σε 1 ώρα και φάε το ως το μεσημεριανό της επόμενης μέρας. Τις άλλες μερίδες βάλ’ τες στην κατάψυξη.</li><li><b>Κατεψυγμένα μούρα:</b> βράσ’ τα 1 λεπτό πριν τα φας, και όταν μπαίνουν σε κρύο φαγητό.</li><li><b>Ζέσταμα:</b> μία φορά, μέχρι να αχνίζει παντού. Στα μικροκύματα βάλε δύο λεπτά, ανακάτεψε και συνέχισε ένα λεπτό κάθε φορά.</li><li><b>Ωμό κρέας ή ψάρι που περίσσεψε:</b> στην κατάψυξη την ίδια μέρα, σε κλειστό σακουλάκι. Αν ήταν κατεψυγμένο και ξεπάγωσε, μην το ξαναπαγώσεις ωμό: μαγείρεψέ το.</li><li><b>Ανοιγμένη κονσέρβα:</b> άδειασέ τη σε τάπερ, στο ψυγείο, και φάε ό,τι έμεινε μέσα σε 2 μέρες.</li><li><b>Θερμοκρασία:</b> το ψυγείο στους 0 με 5 βαθμούς, η κατάψυξη στους −18 ή πιο κάτω.</li></ul>
 <h3>Κρεατίνη</h3><ul class="group rules"><li><b>3 με 5 γρ. κάθε μέρα,</b> και τις μέρες χωρίς γυμναστήριο, σε νερό ή γιαούρτι.</li><li><b>Ποια:</b> σκέτη μονοϋδρική κρεατίνη. Τα 300 γρ. φτάνουν για 2 με 3 μήνες.</li><li><b>Πριν ξεκινήσεις:</b> κάνε ανάλυση αίματος, μαζί με την κρεατινίνη (δείχνει πώς δουλεύουν τα νεφρά), και πες στον γιατρό σου ότι θα παίρνεις κρεατίνη. Αν έχεις πρόβλημα στα νεφρά ή παίρνεις φάρμακα, περίμενε να σου πει ναι.</li><li><b>Τον πρώτο μήνα</b> η ζυγαριά ανεβαίνει περίπου 1 κιλό. Είναι νερό, όχι λίπος.</li></ul>
 <h3>Στα ψώνια</h3><p>Κονσέρβες χωρίς αλάτι και ανάλατοι ξηροί καρποί. Κανένα άλλο συμπλήρωμα πριν ρωτήσεις τον γιατρό σου.</p></div></section>`;
@@ -587,6 +614,7 @@ function renderFood() {
   if (!F) { el.innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Φορτώνω το μενού…</p></div></header>'; return; }
   const P = pots();
   el.innerHTML = `<header class="band"><div class="wrap">${seg('food', foodView, [['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['tips', 'Οδηγίες'], ['arxeio', 'Αρχείο']], 'Μέρος της διατροφής')}${{ menu: menuTop, shop: shopTop, recipes: () => `<h1>${F.recipes.length} συνταγές</h1><p class="lead">Όλες εύκολες, με λίγα κορεσμένα λιπαρά.</p>`, tips: () => '<h1>Οδηγίες</h1><p class="lead">Οι στόχοι σου, πώς φυλάς το φαγητό και η κρεατίνη.</p>', arxeio: () => `<h1>Αρχείο</h1><p class="lead">${early() ? `Ξεκινά Δευτέρα ${dmy(START)}, μαζί με το μενού.` : foodWeek()}</p>` }[foodView](P)}</div></header>${{ menu: menuView, shop: shopView, recipes: recView, tips: tipsView, arxeio: foodArch }[foodView](P)}`;
+  if (S.ready) push?.plan(ahead()); // not before the records are here: everything would look undone
 }
 const ingName = (i, k) => `${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${count(i.g * k / 50, 'αυγό', 'αυγά')})` : ''}`;
 const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : 'στο ψυγείο ως ' + (r.keeps_days > 1 ? 'το μεσημεριανό της μεθεπόμενης μέρας' : r.rice ? 'το μεσημεριανό της επόμενης μέρας' : 'την επόμενη μέρα')}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.${r.rice && r.keeps_days > 1 ? ' Το ρύζι του κρατά ως το μεσημεριανό της επόμενης μέρας· για πιο μετά, σε δικό του μικρό τάπερ στην κατάψυξη.' : ''}${r.ingredients.some(i => /κονσέρβα|ελτέ/.test(i.gr)) ? ' Ό,τι έμεινε από ανοιγμένη κονσέρβα κρατά 2 μέρες στο ψυγείο, σε τάπερ.' : ''}`;
@@ -791,12 +819,12 @@ function cloudSheet(step, err = '') {
   if (!s.on) { const fresh = btn('start', 'Ενεργοποίηση', phone.count() ? 'main wide' : 'btn wide'), back = btn('back', 'Φέρε τα στοιχεία μου', phone.count() ? 'btn wide' : 'main wide');
     return page('Αυτόματο αντίγραφο', 'Κάθε αλλαγή φεύγει μόνη της από το κινητό, μέσα σε 1 με 2 δευτερόλεπτα. Δεν πατάς τίποτα.', 'Αν χαθούν τα στοιχεία σου ή αλλάξεις κινητό, τα φέρνεις όλα πίσω με το Face ID.', 'Φεύγουν κλειδωμένα και το κλειδί το έχεις μόνο εσύ.', ...(phone.count() ? [fresh, '<p class="small mid gap">Το είχες και πριν;</p>', back] : [back, '<p class="small mid gap">Πρώτη φορά;</p>', fresh])); }
   if (s.trouble === 'unknown') return page('Το αντίγραφο σταμάτησε', 'Ο διακομιστής δεν γνωρίζει πια αυτό το κινητό. Τα στοιχεία σου είναι όλα εδώ. Ενεργοποίησε το αντίγραφο από την αρχή.', btn('start', 'Ενεργοποίηση ξανά'));
-  if (step === 'code') return page('Κωδικός ανάγκης', 'Φέρνει πίσω τα στοιχεία σου αν δεν δουλέψει το Face ID. Φύλαξέ τον έξω από την εφαρμογή, για παράδειγμα στις Σημειώσεις.', `<p class="codebox">${cloud.code()}</p>`, 'Μην τον στείλεις σε κανέναν, ούτε στο Claude.', btn('keep', 'Φύλαξέ τον'));
+  if (step === 'code') return page('Κωδικός ανάγκης', `Με αυτόν γυρίζουν όλα τα στοιχεία σου, και σε άλλο κινητό. Φύλαξέ τον έξω από την εφαρμογή, για παράδειγμα ${ios('στο Notes', 'στις Σημειώσεις')}, και γράψ’ τον και σε ένα χαρτί.`, `<p class="codebox">${cloud.code()}</p>`, 'Μην τον στείλεις σε κανέναν, ούτε στο Claude.', btn('keep', 'Φύλαξέ τον'));
   if (step === 'try') return page('Δοκίμασέ το', 'Το κλειδί φτιάχτηκε. Μία δοκιμή τώρα, για να είσαι σίγουρος ότι θα δουλέψει όταν το χρειαστείς.', btn('test', 'Δοκίμασε το Face ID'));
   const now = '<p class="sync"></p>';
   if (!s.at) return page('Αυτόματο αντίγραφο', now, 'Ξεκινά μόνο του μόλις υπάρξει σύνδεση. Μετά μένει ένα βήμα, το Face ID.');
-  if (!s.face && !s.code) return page('Ένα βήμα ακόμη', now, 'Βάλε το Face ID για κλειδί. Με αυτό θα φέρεις πίσω τα στοιχεία σου. Το iPhone θα ρωτήσει αν θέλεις να αποθηκεύσεις ένα passkey: πάτα Συνέχεια.', btn('make', 'Βάλε το Face ID'), btn('code', 'Χωρίς Face ID, με κωδικό', 'btn wide'));
-  return page('Αυτόματο αντίγραφο', now, 'Κάθε αλλαγή φεύγει μόνη της. Δεν χρειάζεται να πατάς τίποτα.', `<ul class="group rows"><li><b>Face ID</b><span>${s.face ? 'έτοιμο' : 'δεν μπήκε ακόμη'}</span></li><li><b>Κωδικός ανάγκης</b><span>${s.code ? 'φυλαγμένος' : 'δεν φυλάχτηκε ακόμη'}</span></li></ul>`, ...(s.face ? [] : [btn('make', 'Βάλε το Face ID')]), btn('code', s.code ? 'Δες τον κωδικό' : 'Φύλαξε τον κωδικό', s.code || !s.face ? 'btn wide' : 'main wide'));
+  if (!s.face && !s.code) return page('Ένα βήμα ακόμη', now, 'Διάλεξε με τι θα φέρεις πίσω τα στοιχεία σου αν χαθεί το κινητό. Αρκεί το ένα από τα δύο.', `Με το Face ID, το iPhone ρωτά για ένα passkey: διάλεξε «${ios('Passwords', 'Συνθηματικά')}» και πάτα «${ios('Continue', 'Συνέχεια')}».`, btn('make', 'Βάλε το Face ID'), btn('code', 'Χωρίς Face ID, με κωδικό', 'btn wide'));
+  return page('Αυτόματο αντίγραφο', now, 'Κάθε αλλαγή φεύγει μόνη της. Δεν χρειάζεται να πατάς τίποτα.', `<ul class="group rows"><li><b>Face ID</b><span>${s.face ? 'έτοιμο' : 'προαιρετικό'}</span></li><li><b>Κωδικός ανάγκης</b><span>${s.code ? 'φυλαγμένος' : 'δεν φυλάχτηκε ακόμη'}</span></li></ul>`, ...(s.face ? [] : [btn('make', 'Βάλε το Face ID', 'btn wide')]), btn('code', s.code ? 'Δες τον κωδικό' : 'Φύλαξε τον κωδικό', s.code || !s.face ? 'btn wide' : 'main wide'));
 }
 async function doCloud(k, b) { // k: what the button b asks. What goes wrong is written in the same sheet, and the button works again. If he closed it in the meantime, what he opened after it stays
   b.disabled = true;
@@ -810,7 +838,8 @@ async function doCloud(k, b) { // k: what the button b asks. What goes wrong is 
   } catch (e) {
     if (e.name === 'AbortError') return; // closed the share without choosing
     if (e.message === 'unknown') return k === 'start' ? show('back', 'Υπάρχει ήδη αντίγραφο από πριν. Φέρε το εδώ.') : say(k === 'face' ? 'Αυτό το Face ID δεν έχει αντίγραφο. Δοκίμασε με τον κωδικό.' : 'Ο κωδικός δεν ταιριάζει. Κοίταξέ τον ξανά.');
-    say(e.name === 'NotAllowedError' ? 'Δεν ολοκληρώθηκε. Δοκίμασε ξανά.' : e.message === 'no prf' ? 'Σε αυτό το κινητό το Face ID δεν μπορεί να γίνει κλειδί. Φύλαξε τον κωδικό ανάγκης.' : 'Δεν υπάρχει σύνδεση. Δοκίμασε ξανά.');
+    const or = { make: ', ή κράτα μόνο τον κωδικό: αρκεί', face: ', ή γράψε τον κωδικό' }[k]; // the iPhone keeps the key in Apple's app Passwords. Without it, its list has only other apps, and they cannot keep it (31/12)
+    say(e.name === 'NotAllowedError' ? 'Δεν ολοκληρώθηκε. Δοκίμασε ξανά' + (or ? `${or}. Αν στη λίστα του iPhone λείπει το «${ios('Passwords', 'Συνθηματικά')}», κατέβασέ το από το App Store.` : '.') : e.message === 'no prf' ? 'Σε αυτό το κινητό το Face ID δεν μπορεί να γίνει κλειδί. Φύλαξε τον κωδικό ανάγκης.' : 'Δεν υπάρχει σύνδεση. Δοκίμασε ξανά.');
   } finally { b.disabled = false; renderCloud(); }
 }
 
@@ -818,7 +847,7 @@ async function doCloud(k, b) { // k: what the button b asks. What goes wrong is 
 const tabs = ['programma', 'metriseis', 'diatrofi'];
 const tab = () => tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'programma';
 function route() { for (const t of tabs) $('#' + t).hidden = t !== tab(); for (const a of $$('.tabs a')) a.dataset.tab === tab() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); drawCharts(); scrollTo(0, 0); }
-addEventListener('hashchange', route);
+addEventListener('hashchange', route); addEventListener('popstate', () => { if (sheet.open) closeSheet(); }); // the tap on a reminder finds the page open, with a sheet on top
 const keep = fn => { const a = document.activeElement, id = a?.id, sel = a && [...(a.attributes || [])].find(q => q.name.startsWith('data-')); const y = scrollY; fn(); const q = id ? document.getElementById(id) : sel && document.querySelector(`[${sel.name}="${CSS.escape(sel.value)}"]`); if (q && q !== document.activeElement && !sheet.open) q.focus({ preventScroll: true }); scrollTo(0, y); };
 function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); renderLog(); if (open?.[0] === 'fday' || (open?.[0] === 'aday' && !open[2])) again(); bar(); renderCloud(); } // a day of the Archive: its buttons are for what it shows
 function bump(v) { // the − and + beside a number
@@ -895,6 +924,7 @@ document.addEventListener('click', async e => {
   if ('cookend' in d) return endCook(cook().r);
   // the automatic copy
   if (b.id === 'cloud') return showSheet('cloud');
+  if (d.push) return doPush(d.push, b);
   if (d.cloud) return d.cloud === 'back' || d.cloud === 'code' ? showSheet('cloud', d.cloud) : doCloud(d.cloud, b);
   if (b.id === 'backup') {
     if (!phone.count()) return toast('Δεν υπάρχουν ακόμη στοιχεία.');
@@ -922,11 +952,11 @@ document.addEventListener('input', e => {
   if (e.target.id === 'kg' || e.target.id === 'rep') draft = edit === null ? { kg: $('#kg')?.value, reps: $('#rep').value } : { ...draft, [e.target.id === 'kg' ? 'kg' : 'reps']: e.target.value }; // of a set that is there already, only the number that he changed
   if (e.target.id === 'find') { find = e.target.value; $('#recList').innerHTML = recList(); for (const b of $$('[data-kind]')) b.setAttribute('aria-pressed', !find && b.dataset.kind === kind); }
 });
-const ro = new ResizeObserver(() => drawCharts()); ro.observe(document.body);
+const ro = new ResizeObserver(() => requestAnimationFrame(() => drawCharts())); ro.observe(document.body);
 
 // ---------- Start ----------
 async function start(back) {
-  renderAll(); route(); connect(); if (cloud) { cloud.onchange = renderCloud; renderCloud(); }
+  renderAll(); route(); connect(); if (cloud) { cloud.onchange = renderCloud; renderCloud(); } if (push) push.onchange = () => { if (F && document.activeElement?.id !== 'find') keep(renderFood); };
   try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); renderFood(); bar(); }
   catch { $('#diatrofi').innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Δεν φόρτωσε το μενού. Άνοιξε ξανά τη σελίδα.</p></div></header>'; }
   if (back?.open) { try { showSheet(...back.open); for (const [id, v] of back.vals || []) { const q = document.getElementById(id); if (q) { q.value = v; q.dispatchEvent(new Event('input', { bubbles: true })); } } } catch { /* the entry is gone */ } }
