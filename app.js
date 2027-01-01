@@ -49,7 +49,7 @@ async function connect() {
     let first = true;
     q.onSnapshot(s => {
       const c = cooking(); put(s.docs.map(d => ({ id: d.id, ...d.data() })));
-      if (first && !s.metadata.fromCache) { first = false; if (!--left) { clearTimeout(slow); offline(''); S.ready = true; } }
+      if (first && !s.metadata.fromCache) { first = false; if (!--left) { clearTimeout(slow); offline(''); S.ready = true; if (!location.hash && unfinished() && S.logs.some(l => l.date === today() && Date.now() - l.at < 72e5)) location.hash = 'programma'; } } // the app closed in the middle of a workout: back to it
       renderAll(); if (cooking() !== c && open?.[0] === 'cook') cook() ? sameCook() : closeSheet(); else if (cooking() !== c && open?.[0] === 'recipe') again();
     }, () => { clearTimeout(slow); offline('Χάθηκε η σύνδεση με τα αποθηκευμένα στοιχεία. Κλείσε και άνοιξε ξανά τη σελίδα.'); S.ready = false; });
   };
@@ -109,7 +109,7 @@ function stayOn() {
 // A phone keeps the page open for days: on another day it shows that day, and a tap made for the old screen does not count
 let opened = today();
 function newDay() { if (opened === today()) return false; opened = today(); pickedDay = seen = day = shopSel = progMonth = foodMonth = null; calmExercise(); renderAll(); return true; }
-document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); newDay(); if (S.ready && F) push?.plan(ahead(), true); phone?.renew(!open && !rest && !cook() && !unfinished()); } });
+document.addEventListener('visibilitychange', () => { stayOn(); tick(); if (!document.hidden) { audio?.resume(); not.clear(); for (const b of $$('.snap')) b.hidden ? b.remove() : b.firstChild.again = !b.firstChild.complete; newDay() || keep(() => foodView === 'shop' ? renderFood() : stock()); if (S.ready && F) push?.plan(ahead(), true); phone?.renew(!open && !rest && !cook() && !unfinished()); } });
 const stove = () => cook()?.timers || [];
 function tick() {
   const now = Date.now();
@@ -140,22 +140,40 @@ const setsText = (l, ex) => {
   const u = EX[ex].unit === 's' ? '″' : '', kg = [...new Set(l.sets.map(s => s.kg ?? null))];
   return kg.length === 1 ? `${kg[0] == null ? '' : nf(kg[0], 2) + ' kg × '}${l.sets.map(s => nf(s.reps) + u).join(', ')}` : l.sets.map(s => `${s.kg == null ? '' : nf(s.kg, 2) + ' × '}${nf(s.reps)}${u}`).join(', ');
 };
+const totalOf = (ex, l) => { // what a day adds up to, with the kilos of most of its sets
+  const n = {}; for (const s of l.sets) n[s.kg ?? 0] = (n[s.kg ?? 0] || 0) + 1; const kg = +Object.keys(n).sort((a, b) => n[b] - n[a] || b - a)[0], L = l.sets.filter(s => (s.kg ?? 0) === kg); return { date: l.date, kg, sets: L.length, n: L.reduce((a, s) => a + s.reps, 0) };
+};
+function compared(ex, name) { // the sets of today are done: beside the last time
+  const now = nowLog(ex), was = lastBefore(ex, today()); if (!now?.sets.length || !was?.sets.length) return ''; const e = EX[ex], a = totalOf(ex, now), b = totalOf(ex, was), kg = q => e.body ? '' : ` με ${nf(q.kg, 2)} kg`, sets = q => a.sets === b.sets ? '' : ` σε ${q.sets} σετ`;
+  return `<p class="hint">${name ? `<b>${esc(e.name)}:</b> σήμερα` : 'Σήμερα'} ${nf(a.n)} ${e.unit === 's' ? 'δευτερόλεπτα' : a.n === 1 ? 'επανάληψη' : 'επαναλήψεις'}${kg(a)}${sets(a)}. Στις ${dmy(b.date)} ήταν ${nf(b.n)}${a.kg === b.kg ? '' : kg(b)}${sets(b)}.</p>`;
+}
+function progView(ex) { // one column for each of the last 8 times, as high as what it adds up to. The times with the same kilos stand together, those of the last time at the end
+  const n = planOf(ex)?.[1], L = logsOf(ex).filter(l => l.sets.length && (l.date < today() || l.sets.length >= n)).slice(0, 8).reverse().map(l => totalOf(ex, l)), top = Math.max(...L.map(q => q.n)), G = new Map(); if (L.length < 2) return '';
+  for (const q of L) { const g = G.get(q.kg) || []; G.delete(q.kg); G.set(q.kg, [...g, q]); }
+  return `<figure class="progress"><figcaption>${EX[ex].unit === 's' ? 'Δευτερόλεπτα' : 'Επαναλήψεις'} κάθε φοράς${EX[ex].body ? '' : ', και από κάτω τα κιλά'}</figcaption><div>${[...G.values()].slice(-5).map(g => `<div><p>${g.map(q => `<b style="--h:${(q.n / top).toFixed(3)}">${nf(q.n)}</b>`).join('')}</p>${EX[ex].body ? '' : `<span>${nf(g[0].kg, 2)} kg</span>`}</div>`).join('')}</div></figure>`; // five weights: as many as a small phone holds
+}
 // The day's list with today's changes. slot: the exercise of the programme, x: what is done in its place
 let seen = null; // the workout, and today's other exercises, as he saw them when he began to write in the open one. What comes from elsewhere waits until he closes it
 const swapsNow = () => seen?.swaps || (S.state.alt?.date === today() ? S.state.alt.swaps : {});
 const listOf = d => { const sw = swapsNow(); return d.list.map(x => { const q = (ALT[x[0]] || []).find(q => q[0] === sw[d.id + ':' + x[0]]); return { slot: x[0], x: q ? q[1] ? q : [q[0], x[1], x[2], x[3]] : x }; }); };
 const nextOf = (ex, d = curDay()) => { const L = listOf(d), at = L.findIndex(q => q.x[0] === ex); return [...L.slice(at + 1), ...L.slice(0, at)].find(q => nowSets(q.x[0]).length < q.x[1])?.x[0]; }; // the next exercise with sets left
 const mate = (ex, d) => { const L = listOf(d), i = L.findIndex(q => q.x[0] === ex), j = d.list[i]?.[4]?.pair ? i + 1 : d.list[i - 1]?.[4]?.pair ? i - 1 : -1; return L[j] && { ex: L[j].x[0], n: L[j].x[1], second: j < i }; }; // a super set: pair: 1 on the first of two, and it stays when another exercise takes a place
+const both = ex => { const m = mate(ex, curDay()); return !m || nowSets(m.ex).length < m.n ? [ex] : m.second ? [m.ex, ex] : [ex, m.ex]; }; // of a super set that is done, the two together: the first one was left behind at once
 const comesNext = (ex, d) => { const n = listOf(d).find(q => q.x[0] === ex)?.x[1], k = nowSets(ex).length, to = k < n ? ex : nextOf(ex, d); return to && { ex: to, text: (k < n ? `σετ ${k + 1} από ${n}, ` : '') + EX[to].name }; }; // after the rest: the same exercise, or the next one with sets left
 const others = (d, slot) => (ALT[slot] || []).filter(q => !listOf(d).some(z => z.x[0] === q[0]));
 const planOf = ex => { for (const d of [curDay(), ...DAYS]) { const q = listOf(d).find(q => q.x[0] === ex); if (q) return q.x; } };
 const planText = ([ex, sets, lo, hi, o = {}]) => `${sets} × ${lo === hi ? lo : lo + '–' + hi}${EX[ex].unit === 's' ? '″' : ''}${o.side ? ' ' + o.side : ''}`;
 const sz = ex => ` (${EX[ex].big ? 'Μεγ.' : 'Μικ.'})`; // big or small, as the rest: 2 or 1 minute
 const barbell = ['bench', 'squat', 'thrust'];
-const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && !EX[ex].body && l.sets.length >= p[1] && l.sets.every(s => s.reps >= p[3]); };
+const away = l => l ? between(l.date, today()) : 0; // the days since then
+const topped = (ex, l) => { const p = planOf(ex); return !!p && !!l && away(l) <= 21 && !EX[ex].body && l.sets.every(s => s.reps >= p[3]) && l.sets.filter(s => (s.kg ?? 0) >= totalOf(ex, l).kg).length >= p[1]; }; // a set with fewer kilos does not count as one of them
+function rise(ex, l) { // every set of the last time reached the top. The bar goes up a little every time, the rest as much as the weights of the gym do: more than a tenth at once is too much, unless he has done 2 more in every set
+  const p = planOf(ex), { kg } = totalOf(ex, l); if (barbell.includes(ex)) return 'σήμερα +2,5 kg.'; if (!kg) return 'βάλε το επόμενο βάρος.';
+  return l.sets.every(s => s.reps >= p[3] + 2) ? `βάλε το επόμενο βάρος. Αν δεν βγαίνουν ούτε ${p[2]} επαναλήψεις, γύρνα στα ${nf(kg, 2)} kg.` : `βάλε το επόμενο βάρος, αν είναι ως ${nf(Math.floor(kg * 11) / 10, 1)} kg. Αν είναι πιο βαρύ, κάνε πρώτα 2 επαναλήψεις παραπάνω σε κάθε σετ.`;
+}
 function nextStep(ex) {
   const l = logsOf(ex)[0]; if (!topped(ex, l)) return null;
-  const kg = Math.max(...l.sets.map(s => s.kg || 0));
+  const { kg } = totalOf(ex, l);
   return `${l.date === today() ? 'επόμενη φορά' : 'σήμερα'} ${barbell.includes(ex) && kg ? nf(kg + 2.5, 2) + ' kg' : 'ένα βήμα πάνω'}`;
 }
 const doneOf = d => { const L = listOf(d), n = L.reduce((a, q) => a + q.x[1], 0), k = L.reduce((a, q) => a + (nowLog(q.x[0])?.day === d.id ? Math.min(q.x[1], nowSets(q.x[0]).length) : 0), 0); return { n, k }; };
@@ -180,7 +198,7 @@ function workView() {
 }
 const rulesView = () => `<section class="wrap cols three"><div><h2>Η εβδομάδα</h2><ol class="week"><li>Πάνω 1</li><li>Κάτω 1</li><li class="rest">Ξεκούραση</li><li>Πάνω 2</li><li>Κάτω 2</li></ol><p>Αν προλάβεις μόνο 3 μέρες, την επόμενη εβδομάδα συνεχίζεις από εκεί που έμεινες.</p>
   <h3>Αερόβιο</h3><p>3 φορές την εβδομάδα 30–35 λεπτά και 1 φορά 45 λεπτά περπάτημα, σε ρυθμό όπου μπορείς να μιλάς αλλά όχι να τραγουδάς.</p><button type="button" class="btn" data-ex="walk" data-info="1">Πώς γίνεται το γρήγορο περπάτημα</button></div>
-  <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Στα ζευγάρια (super set) η εφαρμογή σε πηγαίνει μόνη της στη 2η άσκηση, και το διάλειμμα ξεκινά μετά τη 2η: 2 λεπτά αν η μία από τις δύο είναι μεγάλη.</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, βάλε +2,5 kg στην μπάρα, ή το επόμενο βάρος στους αλτήρες και στα μηχανήματα.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
+  <div><h2>Κανόνες</h2><ul class="group rules"><li><b>Ζέσταμα:</b> 5 λεπτά και 2 ελαφριά σετ στην πρώτη άσκηση.</li><li><b>Πόσο βαριά:</b> σταματάς όταν νιώθεις ότι βγαίνουν άλλες 2 επαναλήψεις.</li><li><b>Διάλειμμα:</b> 2 λεπτά στις μεγάλες ασκήσεις, 1 στις μικρές. Ξεκινά μόνο του όταν πατάς «Έγινε». Με το κινητό στο αθόρυβο το βλέπεις στην οθόνη, δεν χτυπά. Στα ζευγάρια (super set) η εφαρμογή σε πηγαίνει μόνη της στη 2η άσκηση, και το διάλειμμα ξεκινά μετά τη 2η: 2 λεπτά αν η μία από τις δύο είναι μεγάλη.</li><li><b>Πρόοδος:</b> όταν βγάλεις το πάνω όριο σε όλα τα σετ, βάλε +2,5 kg στην μπάρα, ή το επόμενο βάρος στους αλτήρες και στα μηχανήματα. Αν εκείνο είναι πάνω από 10% πιο βαρύ, κάνε πρώτα 2 επαναλήψεις παραπάνω σε κάθε σετ.</li><li><b>Μέση:</b> την κρατάς ίσια. Όχι plank (να κρατιέσαι σαν σανίδα στους αγκώνες) και όχι διάταση προς τις μύτες των ποδιών.</li><li><b>Αναπνοή:</b> βγάζεις αέρα στη δύσκολη φάση, δεν την κρατάς.</li><li><b>Όριο:</b> όχι δοκιμή στο μέγιστο βάρος.</li></ul></div>
   <div class="stop" id="stop"><h2>Πότε σταματάς</h2><p>Σταμάτα την άσκηση αν <b>μουδιάσει ή πονέσει το πόδι</b>, και συνέχισε με τις υπόλοιπες μόνο αν περάσει αμέσως. Αν ξανασυμβεί, πήγαινε στον γιατρό σου πριν ανεβάσεις τα κιλά.</p><p><b>Κάλεσε αμέσως 112 ή 199</b> αν έχεις μούδιασμα γύρω από τα γεννητικά όργανα ή τον πρωκτό, δυσκολία να ελέγξεις ούρα ή κόπρανα, μούδιασμα ή αδυναμία που χειροτερεύει και στα δύο πόδια, πόνο στο στήθος ή λιποθυμία στην άσκηση.</p></div></section>`;
 function renderTrain() {
   const d = curDay(), next = training().next || DAYS[0].id;
@@ -194,10 +212,10 @@ ${trainView === 'day' ? `<div class="hero"><div><h1>${esc(d.name)}</h1><p class=
 const ID = Symbol.for('set'); // the name that the phone version gives to every set (phone/store.js)
 let edit = null, held = null, draft = null, extra = false, panel = null; // the set being corrected: its place and its name, numbers typed but not saved, one more set, 'alt' or 'note'
 const calmExercise = () => { edit = draft = panel = null; extra = false; };
-function suggest(ex, i) { // the numbers that wait in the boxes: the last time's, and today's own changes carried on
-  const p = planOf(ex), now = nowSets(ex), prev = lastBefore(ex, today()), L = prev?.sets || [], at = k => L[Math.min(k, L.length - 1)], up = barbell.includes(ex) && topped(ex, prev);
-  if (i) return { kg: Math.max(0, now[i - 1].kg + (L.length ? at(i).kg - at(i - 1).kg : 0)), reps: up || !L.length ? now[i - 1].reps : at(i).reps };
-  return L.length ? { kg: L[0].kg + (up ? 2.5 : 0), reps: up ? p[2] : L[0].reps } : { kg: p[4]?.kg, reps: p[2] };
+function suggest(ex, i) { // the numbers that wait in the boxes: the last time's, and today's own changes carried on. When the last time reached the top, every set starts from the kilos of that day, as the list writes them
+  const p = planOf(ex), now = nowSets(ex), prev = lastBefore(ex, today()), L = prev?.sets || [], at = k => L[Math.min(k, L.length - 1)], top = topped(ex, prev), up = top && barbell.includes(ex);
+  if (i) return { kg: Math.max(0, now[i - 1].kg + (L.length && !top ? at(i).kg - at(i - 1).kg : 0)), reps: up || !L.length ? now[i - 1].reps : at(i).reps };
+  return L.length ? { kg: (top ? totalOf(ex, prev).kg : L[0].kg) + (up ? 2.5 : 0), reps: up ? p[2] : L[0].reps } : { kg: p[4]?.kg, reps: p[2] };
 }
 function logView(ex) {
   const e = EX[ex], d = curDay(), L = listOf(d), at = L.findIndex(q => q.x[0] === ex), { slot, x: p } = L[at], n = p[1], sets = nowSets(ex), prev = lastBefore(ex, today()), u = e.unit === 's' ? '″' : '';
@@ -206,7 +224,7 @@ function logView(ex) {
   const card = i => {
     const v = { ...(edit === null ? suggest(ex, i) : sets[i]), ...draft }, was = prev?.sets[i];
     return `<form class="card" id="logForm" novalidate><p class="nowt"><b>${edit === null ? `Σετ ${i + 1} από ${Math.max(n, i + 1)}` : `Διόρθωση στο σετ ${i + 1}`}</b><span>${was ? 'Τελευταία φορά ' + txt(was) : prev ? '' : 'Πρώτη φορά'}</span></p>
-${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${barbell.includes(ex) ? 'σήμερα +2,5 kg.' : 'βάλε το επόμενο βάρος.'}</p>` : ''}<div class="nums">${e.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
+${edit === null && !i && prev && !e.body && away(prev) > 21 ? `<p class="hint">Έχεις ${away(prev)} μέρες να την κάνεις. Κάνε πρώτα ένα σετ με λιγότερα κιλά, και μην το γράψεις.</p>` : ''}${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το πάνω όριο: ${rise(ex, prev)}</p>` : ''}<div class="nums">${e.body ? '' : stepper('kg', e.hand ? 'Κιλά ανά χέρι' : 'Κιλά', val(v.kg))}${stepper('rep', u ? 'Δευτερόλεπτα' : 'Επαναλήψεις', val(v.reps), 'numeric')}</div>
 <p class="err" id="logErr" role="alert"></p><button class="main wide" id="ok">${edit === null ? TICK + 'Έγινε' : 'Αποθήκευση'}</button>${edit === null ? '' : '<div class="acts"><button type="button" class="text" data-setdel>Σβήσε το σετ</button><button type="button" class="text" data-setedit="">Άκυρο</button></div>'}</form>`;
   };
   const rows = Array.from({ length: Math.max(sets.length, cur === null ? 0 : cur + 1) }, (_, i) => i === cur ? card(i) : `<button type="button" class="did" data-setedit="${i}" aria-label="Σετ ${i + 1}: ${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' κιλά, '}${nf(sets[i].reps)} ${u ? 'δευτερόλεπτα' : 'επαναλήψεις'}. Πάτησε για διόρθωση."><span>${i + 1}</span><b>${sets[i].kg == null ? '' : nf(sets[i].kg, 2) + ' kg × '}${nf(sets[i].reps)}${u}</b><small>${prev?.sets[i] ? 'τελευταία φορά ' + txt(prev.sets[i]) : ''}</small>${TICK}</button>`).join('');
@@ -215,14 +233,14 @@ ${edit === null && !i && topped(ex, prev) ? `<p class="up">Έβγαλες το �
 ${panel === 'alt' ? `<div class="alts"><p class="small">Για σήμερα μόνο, αν το μηχάνημα είναι πιασμένο. Ο ίδιος μυς, άλλη κίνηση.</p><div class="group">${slot !== ex ? alt(d.list.find(x => x[0] === slot), 1) : ''}${opts.map(q => alt(q[1] ? q : [q[0], p[1], p[2], p[3]])).join('')}</div></div>` : ''}
 ${panel === 'note' ? `<form id="noteForm" class="alts" novalidate><label class="f">Η σημείωσή σου για αυτή την άσκηση<input id="note" maxlength="120" autocomplete="off" placeholder="π.χ. κάθισμα στο 4" value="${esc(note)}"></label><button class="main">Αποθήκευση</button></form>` : note ? `<button type="button" class="note1" data-panel="note" aria-label="Σημείωση: ${esc(note)}. Πάτησε για αλλαγή.">${esc(note)}</button>` : ''}
 ${S.logs.some(l => l.date === today()) ? '' : '<p class="hint">Πρώτα ζέσταμα: 5 λεπτά και 2 ελαφριά σετ.</p>'}<div class="sets">${rows}</div>
-${cur === null ? `<div class="after">${after ? `<button type="button" class="main wide" data-ex="${after}">Επόμενη: ${esc(EX[after].name)}</button>` : `<button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>`}<button type="button" class="text" data-extra>Κι άλλο σετ</button></div>` : ''}`;
+${cur === null ? both(ex).map((q, i, L) => compared(q, L[1])).join('') + `<div class="after">${after ? `<button type="button" class="main wide" data-ex="${after}">Επόμενη: ${esc(EX[after].name)}</button>` : `<button type="button" class="main wide" data-finish>Τελείωσα την ${esc(d.name)}</button>`}<button type="button" class="text" data-extra>Κι άλλο σετ</button></div>` : ''}`;
 }
 const elapsed = () => { const a = S.logs.filter(l => l.date === today() && l.at).map(l => l.at), m = a.length ? Math.floor((Date.now() - Math.min(...a)) / 6e4) : 0; return m > 0 && m < 240 ? `, ${m} ${m === 1 ? 'λεπτό' : 'λεπτά'}` : ''; };
 function strip(ex) {
   const d = curDay(), L = listOf(d);
   return `<p class="day"><b>${esc(d.name)}</b> Άσκηση ${L.findIndex(q => q.x[0] === ex) + 1} από ${L.length}${elapsed()}</p><div class="strip" role="group" aria-label="Οι ασκήσεις της ημέρας">${L.map(({ x }) => { const k = nowSets(x[0]).length; return `<button type="button" data-ex="${x[0]}"${x[0] === ex ? ' aria-current="true"' : ''} aria-label="${esc(EX[x[0]].name)}, ${k} από ${x[1]} σετ">${still(x[0], .85)}${k >= x[1] ? `<i>${TICK}</i>` : ''}</button>`; }).join('')}</div>`;
 }
-const histView = ex => { const h = logsOf(ex).filter(l => l.date < today()).slice(0, 12); return h.length ? `<summary>Ιστορικό</summary><ul>${h.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul>` : ''; };
+const histView = ex => { const h = logsOf(ex).filter(l => l.date < today()).slice(0, 12); return h.length ? `<summary>Ιστορικό</summary>${progView(ex)}<ul>${h.map(l => `<li><span>${dmyy(l.date)}</span><span>${esc(setsText(l, ex))}</span></li>`).join('')}</ul>` : ''; };
 function exSheet(ex, info) {
   const e = EX[ex], p = !info && listOf(curDay()).find(q => q.x[0] === ex)?.x, h = p && histView(ex);
   return `${p ? `<header class="band" id="strip">${strip(ex)}</header>` : ''}<div class="pad"><h2 id="sheetTitle">${esc(e.name)}${p ? sz(ex) : ''}</h2><p class="sub">${esc(e.en)}${p ? ', ' + planText(p) : ''}</p>
@@ -466,6 +484,14 @@ const potOf = (P, i, slot) => Object.values(P).find(p => p.uses.some(u => u.i ==
 // In the fridge up to 48 hours (owner 28/12): the snack and the dinner at the limit, and anything later, come from the freezer
 const chilled = (days, u) => u.age < days || u.age === days && !'sd'.includes(u.slot);
 const riceOut = (r, u) => r.rice && r.keeps_days > 1 && !chilled(1, u); // cooked apart, and after the next day's lunch it waits in the freezer
+// What he made on the evening before its day is one day older than the menu says. date: of the meal
+const aged = (p, u, date) => {
+  const ago = between(addDays(date, -u.age), today()); if (finished(p, ago + 1)) return finished(p, ago) ? u : { ...u, age: u.age + 1 };
+  const last = q => { let k = ago + 1; while (k >= 0 && !cooked(k).some(q)) k--; return k; }, mine = last(z => z === p.key + ':' + p.id); // so many days ago he made it, -1 never
+  const ate = p.uses.map(v => ateOn(addDays(date, v.age - u.age))[v.slot]), was = ate.some(z => R[z] && z !== p.id) ? ago : last(z => z.startsWith(p.key + ':')); // another dish for this cooking, that he made or ate: the one that he ate was there since the menu's own day
+  return ago > 0 && was > mine && (mine >= 0 || !ate.includes(p.id)) ? { ...u, age: mine < 0 ? 0 : Math.max(0, u.age - ago + mine) } : u; // he changed it: until he makes this one, it is not ready
+};
+const spoilt = (r, u) => !chilled(r.keeps_days, u) && !r.freezes; // only after that: the menu itself has no such meal
 const fits = (r, p, P) => {
   const main = 'ld'.includes(p.uses[0].slot), kinds = !main ? [R[p.orig].type] : p.cook % 7 === 2 || p.cook % 7 === 6 ? ['batch', 'quick'] : ['quick']; // cooking stays on Sunday and Wednesday
   return kinds.includes(r.type) && p.uses.every(u => (chilled(r.keeps_days, u) || r.freezes) && !(u.slot === 'l' && u.i % 7 < 5 && !r.microwave_ok)) &&
@@ -497,7 +523,7 @@ function shopping(P, t, ppl) {
   for (const p of Object.values(P)) if (t.days.includes(buyDay(p))) for (const q of R[p.id].ingredients) put(NAMED[q.gr] || q.id, q.g * p.uses.length * ppl / R[p.id].portions);
   F.menu.forEach((m, i) => { for (const x of m.x) if (t.days.includes(XAT[x] === '10:00' ? mod(i - 1, 14) : i)) for (const q of F.extras[x].ingredients) put(q.id, q.g * ppl); });
   const packs = (id, w) => BUY[id].map(([name, pack]) => { const c = pack && Math.ceil(w * .95 / pack); return (c > 1 ? c + ' × ' : '') + name; }); // never more than 5% short
-  return AISLES.map((name, a) => ({ name, items: Object.entries(sum).filter(([id]) => SHOP[id][1] === a).map(([id, w]) => { const [n, , pc, pn, dry] = SHOP[id]; const c = pc && Math.ceil(w / pc - .15); return { id, n, buy: packs(id, w), q: ['167747', '168156'].includes(id) ? `περίπου ${c}, για ${g(w)} χυμό` : a === 7 ? g(w) : g(w) + (dry ? ' χωρίς το υγρό' : '') + (id === '172183' ? `, από ${c} ${c > 1 ? 'αυγά' : 'αυγό'}` : pc ? `, περίπου ${c}${c > 1 ? ' ' + pn : ''}` : '') }; }).sort((x, y) => x.n.localeCompare(y.n, 'el')) })).filter(q => q.items.length);
+  return AISLES.map((name, a) => ({ name, items: Object.entries(sum).filter(([id]) => SHOP[id][1] === a).map(([id, w]) => { const [n, , pc, pn, dry] = SHOP[id]; const c = pc && Math.ceil(w / pc - .15); return { id, n, buy: packs(id, w), pic: BUY[id].map(q => q[2]), q: ['167747', '168156'].includes(id) ? `περίπου ${c}, για ${g(w)} χυμό` : a === 7 ? g(w) : g(w) + (dry ? ' χωρίς το υγρό' : '') + (id === '172183' ? `, από ${c} ${c > 1 ? 'αυγά' : 'αυγό'}` : pc ? `, περίπου ${c}${c > 1 ? ' ' + pn : ''}` : '') }; }).sort((x, y) => x.n.localeCompare(y.n, 'el')) })).filter(q => q.items.length);
 }
 const inGoals = t => ({ kcal: Math.abs(t.kcal / GOAL.kcal - 1) <= .07, p: t.p >= GOAL.pmin && t.p <= GOAL.pmax, sat: t.satp < GOAL.sat, fib: t.fib >= GOAL.fib });
 const goal = (name, txt, ok) => `<div class="goal ${ok ? 'ok' : 'off'}"><span>${name}</span><b>${txt}</b><small>${ok ? 'μέσα στον στόχο' : 'έξω από τον στόχο'}</small></div>`;
@@ -521,6 +547,7 @@ const XAT = { orange: '10:00', apple: '10:00', pear: '10:00', banana: '10:00', k
 const xAt = (m, j) => m.x[j] === 'salad' && m.x.includes('salad', j + 1) ? AT.l : XAT[m.x[j]];
 const byHour = m => [...m.x.keys()].sort((p, q) => Object.keys(XAT).indexOf(m.x[p]) - Object.keys(XAT).indexOf(m.x[q])); // the fruit before the nuts, the salad before the chocolate
 const extraRow = (x, j, a) => `<li class="meal">${a ? tickBtn('x' + j, a['x' + j], F.extras[x].name) : ''}<div class="open"><b>${esc(F.extras[x].name)}</b></div></li>`;
+const creatineRow = a => `<li class="meal">${a ? tickBtn('cr', a.cr, 'Κρεατίνη', 'Την πήρα') : ''}<div class="open"><b>Κρεατίνη</b><span>3 με 5 γρ., σε νερό ή γιαούρτι</span></div></li>`;
 const sips = () => S.state['water-' + today()]?.s || []; // the glasses of today, by their place in WATER
 const waterRow = w => `<li class="meal"><button type="button" class="tick" data-water="${w}" aria-pressed="${sips().includes(w)}" aria-label="Το ήπια: νερό, ${WATER[w]}">${TICK}</button><div class="open"><b>Νερό</b><span>1 ποτήρι</span></div></li>`;
 // ---------- Reminders (owner 25/12): 5 minutes before an hour of the menu, for what has no ✓ yet. The phone version sends them (phone/store.js) ----------
@@ -531,7 +558,7 @@ function ahead() { // today and the next 7 days, at each of the 8 hours: what is
     const date = addDays(today(), k), i = mod(between(START, date), F.menu.length), m = F.menu[i], a = ateOn(date), drunk = S.state['water-' + date]?.s || [];
     WATER.forEach((t, w) => {
       const hour = +new Date(`${date}T${t}:00`), slot = [...'blsd'].find(q => AT[q] === t), dish = slot && !a[slot] && potOf(P, i, slot), more = byHour(m).filter(j => xAt(m, j) === t && !a['x' + j]), cr = t === AT.b && !a.cr;
-      const what = [...(dish ? [R[dish.id].name] : []), ...more.map(j => F.extras[m.x[j]].name), ...(cr ? ['Κρεατίνη'] : []), ...(drunk.includes(w) ? [] : ['1 ποτήρι νερό'])];
+      const what = [...(dish ? [eats(P, i, slot, date).bad ? 'Κάτι άλλο: το φαγητό του μενού δεν αντέχει' : R[dish.id].name] : []), ...more.map(j => F.extras[m.x[j]].name), ...(cr ? ['Κρεατίνη'] : []), ...(drunk.includes(w) ? [] : ['1 ποτήρι νερό'])];
       if (what.length) out.push({ at: hour - 3e5, until: hour + 18e5, title: `${slot && (dish || more.length) ? SLOT[slot] : more.length ? 'Σνακ' : cr ? 'Κρεατίνη' : 'Νερό'} στις ${t}`, body: what.join('\n') });
     });
   }
@@ -544,59 +571,76 @@ const pushView = s => `<h3>Υπενθυμίσεις</h3>${s.on ? `<p>Ανοιχ�
   : s.ready ? `<p>Μία 5 λεπτά πριν από κάθε ώρα του μενού, μόνο για ό,τι δεν έχει ✓. Έρχεται και με την εφαρμογή κλειστή.</p>${pushBtn('on', 'Άνοιξε τις υπενθυμίσεις')}` : `<p>${window.claude.cloud.state().on ? 'Ετοιμάζονται. Θέλουν μία φορά σύνδεση στο ίντερνετ.' : 'Θέλουν πρώτα το αυτόματο αντίγραφο: πάτα την πρώτη γραμμή της οθόνης.'}</p>`}`;
 async function doPush(k, b) {
   b.disabled = true;
-  try { if (k === 'on') { await push.start(); toast('Ανοιχτές. Η επόμενη θα έρθει στην ώρα της.'); } else if (k === 'test') { await push.test(); toast('Κλείδωσε το κινητό. Έρχεται σε 10 δευτερόλεπτα.'); } else { await push.stop(); toast('Έκλεισαν.'); } }
+  try { if (k === 'on') { await push.start(); toast(push.state().wrong ? 'Ανοιχτές. Ξεκινούν μόλις ανοίξεις την εφαρμογή με σύνδεση.' : 'Ανοιχτές. Η επόμενη θα έρθει στην ώρα της.'); } else if (k === 'test') { await push.test(); toast('Κλείδωσε το κινητό. Έρχεται σε 10 δευτερόλεπτα.'); } else { await push.stop(); toast('Έκλεισαν.'); } }
   catch (e) { toast(e.name === 'NotAllowedError' ? 'Το iPhone δεν έδωσε άδεια. Στις Οδηγίες γράφει πού ανοίγουν.' : 'Δεν υπάρχει σύνδεση. Δοκίμασε ξανά.'); }
   b.disabled = false; keep(renderFood);
 }
-function mealRow(P, i, slot, a) {
+function mealRow(P, i, slot, a, date) {
   const p = potOf(P, i, slot); if (!p) return '';
-  const id = dishOf(P, i, slot, a), r = R[id], u = p.uses.find(q => q.i === i && q.slot === slot), main = 'ld'.includes(slot);
-  const note = !main ? (!chilled(r.keeps_days, u) || (u.age && r.keeps_days > 5) ? 'από την κατάψυξη' : u.age ? 'έτοιμο από ' + WDacc[p.cook % 7] : `${r.minutes} λεπτά`) : !chilled(r.keeps_days, u) ? 'από την κατάψυξη' : u.age ? `έτοιμο από ${WDacc[p.cook % 7]}${r.rice && !chilled(1, u) ? ', το ρύζι από την κατάψυξη' : ''}` : r.type === 'quick' ? `${r.minutes} λεπτά` : 'φρέσκο';
+  const id = dishOf(P, i, slot, a), r = R[id], u = aged({ ...p, id }, p.uses.find(q => q.i === i && q.slot === slot), date), main = 'ld'.includes(slot), from = WDacc[mod(i - u.age, 7)];
+  const note = spoilt(r, u) ? `έγινε ${from}${a?.[slot] ? '' : ' και δεν αντέχει τόσο: <span class="off">μην το φας</span>'}` : !main ? (!chilled(r.keeps_days, u) || (u.age && r.keeps_days > 5) ? 'από την κατάψυξη' : u.age ? 'έτοιμο από ' + from : `${r.minutes} λεπτά`) : !chilled(r.keeps_days, u) ? 'από την κατάψυξη' : u.age ? `έτοιμο από ${from}${r.rice && !chilled(1, u) ? ', το ρύζι από την κατάψυξη' : ''}` : r.type === 'quick' ? `${r.minutes} λεπτά` : 'φρέσκο';
   return `<li class="meal">${a ? tickBtn(slot, a[slot], SLOT[slot]) : ''}<button type="button" class="open" data-recipe="${id}" data-pot="${esc(p.key)}"><small>${SLOT[slot]}${slot === 'l' && i % 7 < 5 ? ' στη δουλειά' : ''}, ${note}</small><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη</span></button>${a?.[slot] ? '' : `<button type="button" class="text" data-swap="${esc(p.key)}" aria-label="Άλλαξε: ${esc(r.name)}">Άλλαξε</button>`}</li>`;
 }
 const cooksOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'ld'.includes(p.uses[0].slot) && (i % 7 === 2 || i % 7 === 6));
 const prepsOf = (P, i) => Object.values(P).filter(p => p.cook === i && 'bs'.includes(p.uses[0].slot) && p.uses.some(u => u.age)); // breakfasts and snacks made ahead
 const WHEN = { b: ' πρωί', l: ' μεσημέρι', d: ' βράδυ', s: ' σνακ' };
-const potCard = (p, on) => { const r = R[p.id], ice = p.uses.filter(u => !chilled(r.keeps_days, u)).length; return `<li><button type="button" class="open pot" data-recipe="${p.id}" data-pot="${esc(p.key)}"><b>${esc(r.name)}</b><span>${mer(p.uses.length)} το άτομο, ${r.active_minutes ? `${r.active_minutes} λεπτά στην κουζίνα από ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span><span>Για: ${[...p.uses].sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(on, u.age)) + WHEN[u.slot]).join(', ')}</span>${ice ? `<span class="up">${mer(ice)} το άτομο ${ice === 1 ? 'πάει' : 'πάνε'} στην κατάψυξη</span>` : r.keeps_days > 5 ? '<span class="up">Μπαίνει στην κατάψυξη</span>' : ''}</button><button type="button" class="btn" data-cookstart="${p.id}" data-pot="${esc(p.key)}" aria-label="Βήμα βήμα: ${esc(r.name)}">${'ld'.includes(p.uses[0].slot) ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'}</button></li>`; };
+const potCard = (p, on) => { const r = R[p.id], ice = p.uses.filter(u => !chilled(r.keeps_days, aged(p, u, addDays(on, u.age))) && r.freezes).length; return `<li><button type="button" class="open pot" data-recipe="${p.id}" data-pot="${esc(p.key)}"><b>${esc(r.name)}</b><span>${mer(p.uses.length)} το άτομο, ${r.active_minutes ? `${r.active_minutes} λεπτά στην κουζίνα από ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}</span><span>Για: ${[...p.uses].sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(on, u.age)) + WHEN[u.slot]).join(', ')}</span>${ice ? `<span class="up">${mer(ice)} το άτομο ${ice === 1 ? 'πάει' : 'πάνε'} στην κατάψυξη</span>` : r.keeps_days > 5 ? '<span class="up">Μπαίνει στην κατάψυξη</span>' : ''}</button><button type="button" class="btn" data-cookstart="${p.id}" data-pot="${esc(p.key)}" aria-label="Βήμα βήμα: ${esc(r.name)}">${'ld'.includes(p.uses[0].slot) ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'}</button></li>`; };
 const cookView = (cooks, preps, title, on) => `<section class="wrap cooking"><h2>${title}</h2>${cooks.length ? `<ul class="group cook">${cooks.map(p => potCard(p, on)).join('')}</ul>` : ''}${preps.length ? `<h3>${cooks.length ? 'Ετοίμασε και για' : 'Για'} πρωινό και σνακ</h3><ul class="group cook preps">${preps.map(p => potCard(p, on)).join('')}</ul>` : ''}</section>`;
 const dateOf = q => addDays(early() ? START : addDays(today(), -todayIdx()), q); // the date of a menu day in the two weeks we are in
 const dayNow = () => day ?? Math.max(0, todayIdx());
 function menuTop(P) {
-  const i = dayNow(), date = dateOf(i), a = ateOn(date), t = dayTotal(P, i, a), now = eaten(P, i, a);
+  const q = dayNow(), i = q % 14, date = dateOf(q), a = ateOn(date), t = dayTotal(P, i, a), now = eaten(P, i, a);
   return `<h1>${WD[i % 7]} ${dmy(date)}${date === today() ? ', σήμερα' : ''}</h1>${early() || date > today() ? `<p class="lead">${nf(t.kcal)} θερμίδες και ${nf(t.p)} γρ. πρωτεΐνη το άτομο.</p>` : `<div class="eats">${eatBar('Θερμίδες', now.kcal, t.kcal)}${eatBar('Πρωτεΐνη', now.p, t.p, ' γρ.')}</div>`}`;
 }
+const eats = (P, d, q, date) => { const p = potOf(P, d, q); if (!p) return {}; const r = R[p.id], u = aged(p, p.uses.find(u => u.i === d && u.slot === q), date), bad = spoilt(r, u); return { r, bad, cold: !bad && !chilled(r.keeps_days, u), rice: !bad && riceOut(r, u) }; };
+const starts = p => R[p.id].eve && ('ld'.includes(p.uses[0].slot) || p.uses.some(u => !u.age)), eveFor = (P, d) => Object.values(P).filter(p => p.cook === d && p.id !== p.key.split(':')[1] && starts(p)); // a dish that he changed to, and starts the evening before day d
+const linesOf = L => L.length > 1 ? L.map(t => '• ' + esc(t)).join('<br>') : esc(L[0] || '');
+const thawFor = (P, d, date) => [...'blsd'].flatMap(q => { const { r, cold, rice } = eats(P, d, q, date); return cold ? r.name + (rice ? ', μαζί με το ρύζι' : '') : rice && q === 'l' ? 'το ρύζι για ' + r.name : []; }); // what comes out of the freezer on the evening before day d
 function menuView(P) {
-  const i = dayNow(), t = dayTotal(P, i, ateOn(dateOf(i))), m = F.menu[i], eats = (d, q) => { const p = potOf(P, d, q); if (!p) return {}; const r = R[p.id], u = p.uses.find(u => u.i === d && u.slot === q); return { r, cold: !chilled(r.keeps_days, u), rice: riceOut(r, u) }; },
-    thaw = [...'blsd'].flatMap(q => { const { r, cold, rice } = eats((i + 1) % 14, q); return cold ? r.name + (rice ? ', μαζί με το ρύζι του' : '') : rice && q === 'l' ? 'το ρύζι για ' + r.name : []; }), late = eats(i, 'd'), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = dateOf(i);
+  const n = dayNow(), i = n % 14, t = dayTotal(P, i, ateOn(dateOf(n))), m = F.menu[i], // n: from 14 on it is a day of the next two weeks
+    thaw = thawFor(P, (i + 1) % 14, addDays(dateOf(n), 1)), soak = eveFor(P, (i + 1) % 14).map(p => R[p.id].name), late = eats(P, i, 'd', dateOf(n)), cooks = cooksOf(P, i), preps = prepsOf(P, i), from = TRIPS.find(q => q.days.includes(i)).cook, verb = cooks.length ? ['Μαγειρεύεις', 'μαγειρεύεις'] : ['Ετοιμάζεις', 'ετοιμάζεις'], date = dateOf(n);
   const cooked = addDays(date, -mod(i - from, 14)); // the Sunday or Wednesday that feeds the chosen day
   const a = early() || date > today() ? null : ateOn(date);
-  const cell = q => { const k = q % 7, ck = k === 2 || k === 6; return `<button type="button" data-mday="${q}" aria-pressed="${q === i}" class="${q === todayIdx() ? 'now' : ''}${ck ? ' ck' : ''}" aria-label="${WD[k]} ${dmy(dateOf(q))}${q === todayIdx() ? ', σήμερα' : ''}${ck ? ', μέρα μαγειρέματος' : ''}">${day0(dateOf(q)).getDate()}</button>`; };
-  return `<section class="wrap"><div class="cal" role="group" aria-label="Διάλεξε μέρα">${WD.map(n => `<span aria-hidden="true">${n.slice(0, 2)}</span>`).join('')}${Array.from({ length: 14 }, (_, q) => cell(q)).join('')}</div><p class="small mid"><i class="pan"></i>μέρα που μαγειρεύεις</p>${push?.state().can && date === today() ? pushOffer(push.state()) : ''}
+  const cell = q => { const k = q % 7, ck = k === 2 || k === 6; return `<button type="button" data-mday="${q}" aria-pressed="${q === n}" class="${q === todayIdx() ? 'now' : ''}${ck ? ' ck' : ''}" aria-label="${WD[k]} ${dmy(dateOf(q))}${q === todayIdx() ? ', σήμερα' : ''}${ck ? ', μέρα μαγειρέματος' : ''}">${day0(dateOf(q)).getDate()}</button>`; };
+  return `<section class="wrap"><div class="cal" role="group" aria-label="Διάλεξε μέρα">${WD.map(n => `<span aria-hidden="true">${n.slice(0, 2)}</span>`).join('')}${Array.from({ length: 14 }, (_, q) => cell(n - i + q)).join('')}</div><p class="small mid"><i class="pan"></i>μέρα που μαγειρεύεις</p>${push?.state().can && date === today() ? pushOffer(push.state()) : ''}
 ${early() ? `<p class="note">Το μενού ξεκινά <b>Δευτέρα ${dmy(START)}</b>. Ψωνίζεις και μαγειρεύεις πρώτη φορά την <b>Κυριακή ${dmy(addDays(START, -1))}</b>, και τρως από αυτά ήδη το ίδιο βράδυ.</p>` : ''}</section>
-<section class="wrap cols wide"><div><h2>${a ? 'Τι έφαγα' : 'Τι τρώω'}</h2><ul class="group meals">${[...[...'blsd'].map(q => [AT[q], 0, mealRow(P, i, q, a)]), ...byHour(m).map(j => [xAt(m, j), 0, extraRow(m.x[j], j, a)]), ...(date === today() ? WATER.map((t, w) => [t, 1, waterRow(w)]) : []), [AT.b, 2, `<li class="meal">${a ? tickBtn('cr', a.cr, 'Κρεατίνη', 'Την πήρα') : ''}<div class="open"><b>Κρεατίνη</b><span>3 με 5 γρ., σε νερό ή γιαούρτι</span></div></li>`]].filter(r => r[2]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]).map((r, k, l) => (k && l[k - 1][0] === r[0] ? '' : `<li class="at">${r[0]}</li>`) + r[2]).join('')}${(a?.other || []).map((o, k) => `<li class="meal"><span class="tick on">${TICK}</span><div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες${o.p ? `, ${nf(o.p)} γρ. πρωτεΐνη` : ''}</span></div><button type="button" class="text" data-otherdel="${k}" aria-label="Σβήσε: ${esc(o.t || 'Εκτός μενού')}">Σβήσε</button></li>`).join('')}</ul>${a ? '<button type="button" class="btn wide" data-other>Έφαγα κάτι άλλο</button>' : ''}${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο ${thaw.map(esc).join(' και ')}.</p>` : ''}${late.rice && !late.cold ? '<p class="note"><b>Για το βραδινό:</b> βάλε το πρωί το ρύζι του από την κατάψυξη στο ψυγείο.</p>' : ''}</div>
+<section class="wrap cols wide"><div><h2>${a ? 'Τι έφαγα' : 'Τι τρώω'}</h2><ul class="group meals">${[...[...'blsd'].map(q => [AT[q], 0, mealRow(P, i, q, a, date)]), ...byHour(m).map(j => [xAt(m, j), 0, extraRow(m.x[j], j, a)]), ...(date === today() ? WATER.map((t, w) => [t, 1, waterRow(w)]) : []), [AT.b, 2, creatineRow(a)]].filter(r => r[2]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]).map((r, k, l) => (k && l[k - 1][0] === r[0] ? '' : `<li class="at">${r[0]}</li>`) + r[2]).join('')}${(a?.other || []).map((o, k) => `<li class="meal"><span class="tick on">${TICK}</span><div class="open"><small>Κάτι άλλο</small><b>${esc(o.t || 'Εκτός μενού')}</b><span>${nf(o.kcal)} θερμίδες${o.p ? `, ${nf(o.p)} γρ. πρωτεΐνη` : ''}</span></div><button type="button" class="text" data-otherdel="${k}" aria-label="Σβήσε: ${esc(o.t || 'Εκτός μενού')}">Σβήσε</button></li>`).join('')}</ul>${a ? '<button type="button" class="btn wide" data-other>Έφαγα κάτι άλλο</button>' : ''}${thaw.length ? `<p class="note"><b>Για αύριο:</b> βάλε απόψε από την κατάψυξη στο ψυγείο${thaw.length > 1 ? ':<br>' + linesOf(thaw) : ' ' + linesOf(thaw) + '.'}</p>` : ''}${soak.length ? `<p class="note"><b>Ξεκίνα απόψε:</b>${soak.length > 1 ? '<br>' : ' '}${linesOf(soak)}</p>` : ''}${late.rice && !late.cold ? '<p class="note"><b>Για το βραδινό:</b> βάλε το πρωί το ρύζι του από την κατάψυξη στο ψυγείο.</p>' : ''}</div>
 <div><h2>Όλη η μέρα</h2>${goals(t)}<p class="small">Αν φας όλο το μενού. Ανά άτομο, χωρίς το αλάτι που προσθέτεις εσύ.</p></div></section>
-${cooks.length || preps.length ? cookView(cooks, preps, i === todayIdx() ? `Σήμερα ${verb[1]}` : `${verb[0]} ${WDacc[i % 7]} ${dmy(date)}`, date) : ''}${from === i ? '' : cookView(cooksOf(P, from), prepsOf(P, from), `${cooked < START ? 'Πρώτο μαγείρεμα' : 'Μαγείρεμα'}: ${WD[from % 7]} ${dmy(cooked)}`, cooked)}`;
+${cooks.length || preps.length ? cookView(cooks, preps, n === todayIdx() ? `Σήμερα ${verb[1]}` : `${verb[0]} ${WDacc[i % 7]} ${dmy(date)}`, date) : ''}${from === i ? '' : cookView(cooksOf(P, from), prepsOf(P, from), `${cooked < START ? 'Πρώτο μαγείρεμα' : 'Μαγείρεμα'}: ${WD[from % 7]} ${dmy(cooked)}`, cooked)}`;
 }
-async function setAte(patch) { const k = 'ate-' + dateOf(dayNow()), a = { ...(S.state[k] || {}), ...patch }; const saved = save('state', k, a); keep(renderFood); return saved; }
+async function setAte(patch, date = dateOf(dayNow())) { const k = 'ate-' + date, a = { ...(S.state[k] || {}), ...patch }; const saved = save('state', k, a); keep(renderFood); return saved; }
 const OTHER = [['Σνακ ή γλυκό', 250], ['Φαστ φουντ', 800], ['Εστιατόριο', 1300]];
 const otherSheet = () => `<h2 id="sheetTitle">Έφαγα κάτι άλλο</h2><p class="sub">Διάλεξε περίπου πόσο ήταν.</p><div class="group">${OTHER.map(([t, v]) => `<button type="button" class="open line" data-otheradd="${t}:${v}"><b>${t}</b><span>περίπου ${nf(v)} θερμίδες</span></button>`).join('')}</div>
 <form id="otherForm" novalidate><h3>Ή γράψε το εσύ</h3><label class="f">Τι ήταν<input id="oName" maxlength="60" autocomplete="off"></label><div class="grid2"><label class="f">Θερμίδες<input id="oKcal" inputmode="numeric" autocomplete="off"></label><label class="f">Πρωτεΐνη (γρ.), αν την ξέρεις<input id="oP" inputmode="numeric" autocomplete="off"></label></div><p class="err" id="oErr" role="alert"></p><button class="main wide">Πρόσθεσέ το</button></form>`;
-async function addOther(t, kcal, p) { const other = [...(ateOn(dateOf(dayNow())).other || []), { t, kcal, ...(p ? { p } : {}) }]; closeSheet(); if (await setAte({ other })) toast('Μπήκε στη μέρα.'); }
+async function addOther(t, kcal, p) { const date = open[1], other = [...(ateOn(date).other || []), { t, kcal, ...(p ? { p } : {}) }]; closeSheet(); if (await setAte({ other }, date)) toast(date === dateOf(dayNow()) ? 'Μπήκε στη μέρα.' : `Μπήκε στις ${dmy(date)}.`); }
 function saveOther() {
   const v = parse($('#oKcal').value), p = parse($('#oP').value), err = t => { $('#oErr').textContent = t; };
   if (!(v >= 1 && v <= 5000)) return err('Θερμίδες: γράψε αριθμό από 1 ως 5.000, π.χ. 400.');
   if (p !== null && !(p >= 0 && p <= 300)) return err('Πρωτεΐνη: γράψε αριθμό από 0 ως 300, ή άφησέ το κενό.');
   addOther($('#oName').value.trim(), v, p);
 }
-const shopOf = P => { const order = [...TRIPS].sort((a, b) => tripDate(a) < tripDate(b) ? -1 : 1), t = order.find(q => q.cook === shopSel) || order[0], date = tripDate(t), { done = {}, n: ppl = 1 } = S.state['shop-' + date] || {}, list = shopping(P, t, ppl), all = list.flatMap(q => q.items), n = all.filter(q => done[q.id]).length; return { order, t, date, done, ppl, list, all, n }; };
+const shopOf = (P, sel = shopSel) => { const order = [...TRIPS].sort((a, b) => tripDate(a) < tripDate(b) ? -1 : 1), t = order.find(q => q.cook === sel) || order[0], date = tripDate(t), { done = {}, n: ppl = 1 } = S.state['shop-' + date] || {}, list = shopping(P, t, ppl), all = list.flatMap(q => q.items), n = all.filter(q => done[q.id]).length; return { order, t, date, done, ppl, list, all, n }; };
 const HOME = 'αλάτι, πιπέρι, χαρτί κουζίνας, αλουμινόχαρτο, λαδόκολλα, μεμβράνη, σακουλάκια τροφίμων και υγρό πιάτων'; // what the steps want and is no ingredient
-const shopTop = P => { const { n, all, t, date } = shopOf(P); return `<h1>Λίστα αγορών</h1><p class="lead">${WD[t.cook % 7]} ${dmy(date)}</p><div class="eats"><div class="eat"><p><span>Στο καλάθι</span><span><b>${n}</b> από ${all.length}</span></p><i><u style="width:${n / all.length * 100}%"></u></i></div></div>`; };
+const eves = (P, date) => eveFor(P, mod(between(START, date), F.menu.length)).filter(p => 'ld'.includes(p.uses[0].slot)); // of the cooking of this day, what starts the evening before
+const buyOn = (date, P) => { if (date > today() && eves(P, date).length) date = addDays(date, -1); while (SHUT[date]) date = addDays(date, -1); return date; }, named = (date, W = WD) => `${W[mod(between(START, date), 7)]} ${dmy(date)}`; // the day he shops for the cooking of this date: the last open day, and the evening before when something starts then
+const shopTop = P => { const { n, all, date } = shopOf(P); return `<h1>Λίστα αγορών</h1><p class="lead">${named(buyOn(date, P))}</p><div class="eats"><div class="eat"><p><span>Στο καλάθι</span><span><b>${n}</b> από ${all.length}</span></p><i><u style="width:${n / all.length * 100}%"></u></i></div></div>`; };
 const tight = s => esc(s).replace(/(\d) (?=γρ|κιλ|ml|λίτρ)/g, '$1&nbsp;'); // «600 γρ.» stays on one line
+// A photo of each product (owner 31/12), from the site of the shop. None is in our files, because they are the shop's: the phone keeps them for where there is no signal (phone/sw.js)
+const shot = c => c > 0 ? `https://www.alphamega.com.cy/Files/Images/Products/${c}.jpg` : c, photo = (c, how = '') => `<img src="${shot(c)}" alt="" crossorigin="anonymous"${how}>`;
+function photoSheet(id) { const q = shopOf(pots()).all.find(q => q.id === id); return `<h2 id="sheetTitle">${esc(q.n)}</h2><p>${esc(q.q)}</p>${q.buy.map((b, i) => `${i ? '<h3>Αν λείπει</h3>' : ''}<figure class="product">${q.pic[i] ? photo(q.pic[i]) : ''}<figcaption>${esc(b)}</figcaption></figure>`).join('')}`; }
+addEventListener('error', e => { const q = e.target; if (q.again) { q.again = false; q.src = q.src; } else { const b = q.closest?.('.snap, .product img'); if (b) b.hidden = true; } }, true); // a photo that does not come, or not in 10 seconds (phone/sw.js), leaves the line as it was without it
+const had = new Set(), not = new Set(); let having = false; // not: the ones that did not come. They are asked again when he comes back to the app
+async function stock() { // all the photos of the list, one by one, as soon as the app opens: also of what he takes when something is missing
+  if (having || !F || !navigator.serviceWorker?.controller) return; having = true;
+  for (let c; c = shopOf(pots()).all.flatMap(q => q.pic).find(c => c && !had.has(c) && !not.has(c));) await fetch(shot(c)).then(r => r.blob()).then(() => had.add(c), () => not.add(c));
+  having = false;
+}
+navigator.serviceWorker?.addEventListener('controllerchange', stock); // the very first time, the service worker comes after the list
 function shopView(P) {
-  const { order, t, date, done, ppl, list } = shopOf(P);
-  return `<section class="wrap"><div class="pills trips" role="group" aria-label="Ποια αγορά">${order.map(q => `<button type="button" data-trip="${q.cook}" aria-pressed="${q === t}">${WD[q.cook % 7]} ${dmy(tripDate(q))}</button>`).join('')}</div>
-<p>Για το μαγείρεμα της ${t.cook % 7 === 6 ? 'Κυριακής' : 'Τετάρτης'} ${dmy(date)} και όσα τρως από ${WD[t.days[0] % 7]} ως ${WD[t.days.at(-1) % 7]}, και την ${t.cook % 7 === 6 ? 'Τετάρτη' : 'Κυριακή'} ως τις 10:00.</p>${howMany('shop', ppl, ppl === 1 ? '1 άτομο' : ppl + ' άτομα')}
-<div class="aisles">${list.map(a => `<div><h3>${esc(a.name)}</h3><ul class="group shop">${a.items.map(q => `<li><label><input type="checkbox" id="c_${q.id}" data-shop="${date}:${q.id}" ${done[q.id] ? 'checked' : ''}><span><b>${esc(q.n)}</b> ${esc(q.q)}<span class="buy">${tight(q.buy[0])}</span>${q.buy[1] ? `<small>Αν λείπει: ${tight(q.buy[1])}</small>` : ''}</span></label></li>`).join('')}</ul></div>`).join('')}</div>
+  const { order, t, date, done, ppl, list } = shopOf(P), on = buyOn(date, P);
+  return `<section class="wrap"><div class="pills trips" role="group" aria-label="Ποια αγορά">${order.map(q => `<button type="button" data-trip="${q.cook}" aria-pressed="${q === t}">${named(buyOn(tripDate(q), P))}</button>`).join('')}</div>
+${on < date ? `<p class="note">${SHUT[date] ? `Τα καταστήματα είναι κλειστά ${named(date, WDacc)} (${SHUT[date]})` : `Ετοιμασία από το προηγούμενο βράδυ: ${eves(P, date).map(p => esc(R[p.id].name)).join(', ')}`}. Ψώνισε ${named(on, WDacc)}.</p>` : ''}<p>Για το μαγείρεμα της ${t.cook % 7 === 6 ? 'Κυριακής' : 'Τετάρτης'} ${dmy(date)} και όσα τρως από ${WD[t.days[0] % 7]} ως ${WD[t.days.at(-1) % 7]}, και την ${t.cook % 7 === 6 ? 'Τετάρτη' : 'Κυριακή'} ως τις 10:00.</p>${howMany('shop', ppl, ppl === 1 ? '1 άτομο' : ppl + ' άτομα')}
+<div class="aisles">${list.map(a => `<div><h3>${esc(a.name)}</h3><ul class="group shop">${a.items.map(q => `<li><label><input type="checkbox" id="c_${q.id}" data-shop="${date}:${q.id}" ${done[q.id] ? 'checked' : ''}><span><b>${esc(q.n)}</b> ${esc(q.q)}<span class="buy">${tight(q.buy[0])}</span>${q.buy[1] ? `<small>Αν λείπει: ${tight(q.buy[1])}</small>` : ''}</span></label>${q.pic[0] ? `<button type="button" class="snap" data-photo="${q.id}" aria-label="Φωτογραφία: ${esc(q.n)}">${photo(q.pic[0], ' loading="lazy"')}</button>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>
 <p class="small">Στις κονσέρβες με όσπρια τα γραμμάρια είναι χωρίς το νερό: το κουτί γράφει 400 γρ.</p><p class="small">Αν δεν έχεις στο σπίτι: ${HOME}.</p><button type="button" class="btn wide" id="copyList">Αντιγραφή της λίστας</button></section>`;
 }
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -612,23 +656,26 @@ const tipsView = () => `<section class="wrap cols"><div><h2>Οι στόχοι τ
 function renderFood() {
   const el = $('#diatrofi');
   if (!F) { el.innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Φορτώνω το μενού…</p></div></header>'; return; }
-  const P = pots();
+  const P = pots(), was = new Map($$('.snap').map(b => [b.dataset.photo, b]));
   el.innerHTML = `<header class="band"><div class="wrap">${seg('food', foodView, [['menu', 'Μενού'], ['shop', 'Αγορές'], ['recipes', 'Συνταγές'], ['tips', 'Οδηγίες'], ['arxeio', 'Αρχείο']], 'Μέρος της διατροφής')}${{ menu: menuTop, shop: shopTop, recipes: () => `<h1>${F.recipes.length} συνταγές</h1><p class="lead">Όλες εύκολες, με λίγα κορεσμένα λιπαρά.</p>`, tips: () => '<h1>Οδηγίες</h1><p class="lead">Οι στόχοι σου, πώς φυλάς το φαγητό και η κρεατίνη.</p>', arxeio: () => `<h1>Αρχείο</h1><p class="lead">${early() ? `Ξεκινά Δευτέρα ${dmy(START)}, μαζί με το μενού.` : foodWeek()}</p>` }[foodView](P)}</div></header>${{ menu: menuView, shop: shopView, recipes: recView, tips: tipsView, arxeio: foodArch }[foodView](P)}`;
+  for (const b of $$('.snap')) if (was.has(b.dataset.photo)) b.replaceWith(was.get(b.dataset.photo)); // the same picture stays in its place: a new one would blink at every tick
+  stock();
   if (S.ready) push?.plan(ahead()); // not before the records are here: everything would look undone
 }
 const ingName = (i, k) => `${esc(i.gr)}${i.note && !/\d/.test(i.note) ? ', ' + esc(i.note) : ''}${/^egg, whole/.test(i.en) ? ` (${count(i.g * k / 50, 'αυγό', 'αυγά')})` : ''}`;
-const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : 'στο ψυγείο ως ' + (r.keeps_days > 1 ? 'το μεσημεριανό της μεθεπόμενης μέρας' : r.rice ? 'το μεσημεριανό της επόμενης μέρας' : 'την επόμενη μέρα')}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.${r.rice && r.keeps_days > 1 ? ' Το ρύζι του κρατά ως το μεσημεριανό της επόμενης μέρας· για πιο μετά, σε δικό του μικρό τάπερ στην κατάψυξη.' : ''}${r.ingredients.some(i => /κονσέρβα|ελτέ/.test(i.gr)) ? ' Ό,τι έμεινε από ανοιγμένη κονσέρβα κρατά 2 μέρες στο ψυγείο, σε τάπερ.' : ''}`;
+const keeps = r => `Κρατά ${r.keeps_days > 5 ? 'έναν μήνα στην κατάψυξη' : `στο ψυγείο ως το μεσημεριανό της ${r.keeps_days > 1 ? 'μεθ' : ''}επόμενης μέρας`}${r.freezes && r.keeps_days <= 5 ? ' και μπαίνει στην κατάψυξη' : ''}.${r.rice && r.keeps_days > 1 ? ' Το ρύζι κρατά ως το μεσημεριανό της επόμενης μέρας· για πιο μετά, σε δικό του μικρό τάπερ στην κατάψυξη.' : ''}${r.ingredients.some(i => /κονσέρβα|ελτέ/.test(i.gr)) ? ' Ό,τι έμεινε από ανοιγμένη κονσέρβα κρατά 2 μέρες στο ψυγείο, σε τάπερ.' : ''}`;
 let want = 1; // the portions of the recipe on screen; a dish on the fire keeps its own
-const servings = id => cook()?.d[id]?.n || want;
+const farthest = o => Math.max(o.far || 0, o.step); // of its steps: he may be looking at an older one again. The version before this one did not keep it
+const going = (r, key) => { const o = cook()?.d[r]; return o && farthest(o) <= R[r].steps.length && (!key || key === (o.key || potNow(r))) ? o : null; }; // this cooking is open, and he has not finished it. From the list, without a day: the one that he would make now
 function setServings(dir) {
-  const c = cook(), id = open[0] === 'cook' ? c.r : open[1], n = Math.min(20, servings(id) + dir), y = sheet.scrollTop;
-  if (c?.d[id]) setCook({ ...c, d: { ...c.d, [id]: { ...c.d[id], n } } }); else want = n;
+  const c = cook(), here = open[0] === 'cook', id = here ? c.r : open[1], o = here ? c.d[id] : going(id, open[2]), n = Math.min(20, (o?.n || want) + dir), y = sheet.scrollTop;
+  if (o) setCook({ ...c, d: { ...c.d, [id]: { ...o, n } } }); else want = n;
   showSheet(...open); sheet.scrollTop = y;
 }
 // The pots and the times of these recipes are for four
 const smaller = (r, n) => r.type === 'batch' && n < r.portions ? '<p class="small">Λίγες μερίδες στεγνώνουν πιο γρήγορα: πάρε μικρότερη κατσαρόλα ή ταψί και κοίτα το φαγητό 5 λεπτά νωρίτερα.</p>' : '';
 function recipeSheet(id, key) { // the pot holds another dish if the menu changed after this one was eaten
-  const r = R[id], q = pots()[key], p = q?.id === id && q, n = servings(id), k = n / r.portions;
+  const r = R[id], q = pots()[key], p = q?.id === id && q, n = going(id, key)?.n || want, k = n / r.portions;
   return `<h2 id="sheetTitle">${esc(r.name)}</h2><p class="sub">${r.active_minutes && r.active_minutes < r.minutes ? `${r.active_minutes} λεπτά στην κουζίνα, ${r.minutes} συνολικά` : r.minutes + ' λεπτά'}.${p ? ` Το μενού έχει ${mer(p.uses.length)} το άτομο.` : ''}</p>
 <button type="button" class="main wide" data-cookstart="${id}" data-pot="${esc(key || '')}">${r.type === 'batch' || r.type === 'quick' ? 'Μαγείρεψέ το' : 'Φτιάξ’ το'} βήμα βήμα</button>
 <dl class="nut"><div><dt>Θερμίδες</dt><dd>${nf(r.n.kcal)}</dd></div><div><dt>Πρωτεΐνη</dt><dd>${nf(r.n.p)} γρ.</dd></div><div><dt>Κορεσμένα</dt><dd>${nf(r.n.sat, 1)} γρ.</dd></div><div><dt>Ίνες</dt><dd>${nf(r.n.fib)} γρ.</dd></div></dl><p class="small">Ανά μερίδα.</p>
@@ -639,8 +686,8 @@ function recipeSheet(id, key) { // the pot holds another dish if the menu change
 <p class="small">${keeps(r)} Αρχική συνταγή: ${link(r.source_name, r.source_url)}.</p>`;
 }
 function swapSheet(key) {
-  const P = pots(), p = P[key], now = R[p.id], list = F.recipes.filter(r => r.id !== p.id && fits(r, p, P)).map(r => { const Q = pots({ ...(S.state.menu?.swaps || {}), [key]: r.id }); return { ...r, good: p.uses.every(u => Object.values(inGoals(dayTotal(Q, u.i, ateOn(dateOf(u.i))))).every(Boolean)) }; }).sort((a, b) => b.good - a.good || Math.abs(a.n.kcal - now.n.kcal) - Math.abs(b.n.kcal - now.n.kcal));
-  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρως σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}${p.uses.some(u => R[ateOn(dateOf(u.i))[u.slot]]) ? 'Όσα σημείωσες ότι έφαγες μένουν όπως είναι. ' : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="btn wide" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
+  const P = pots(), p = P[key], n = dayNow(), own = p.uses.find(u => u.i === n % 14)?.age || 0, ate = u => ateOn(dateOf(n + u.age - own)), now = R[p.id], list = F.recipes.filter(r => r.id !== p.id && fits(r, p, P)).map(r => { const Q = pots({ ...(S.state.menu?.swaps || {}), [key]: r.id }); return { ...r, good: p.uses.every(u => Object.values(inGoals(dayTotal(Q, u.i, ate(u)))).every(Boolean)) }; }).sort((a, b) => b.good - a.good || Math.abs(a.n.kcal - now.n.kcal) - Math.abs(b.n.kcal - now.n.kcal));
+  return `<h2 id="sheetTitle">Τι θες αντί για αυτό;</h2><p class="sub">${esc(now.name)}, ${nf(now.n.kcal)} θερμίδες</p><p>${p.uses.length > 1 ? `Το τρως σε ${p.uses.length} γεύματα (${p.uses.map(u => WD[u.i % 7] + (new Set(p.uses.map(q => q.i > 6)).size > 1 ? ' της εβδομάδας ' + (u.i > 6 ? 2 : 1) : '')).join(', ')}) και αλλάζει σε όλα. ` : ''}${p.uses.some(u => R[ate(u)[u.slot]]) ? 'Όσα σημείωσες ότι έφαγες μένουν όπως είναι. ' : ''}Αλλάζει μαζί και η λίστα αγορών.</p>${p.id !== p.orig ? `<button type="button" class="btn wide" data-setswap="${esc(key)}:">Γύρνα στο αρχικό: ${esc(R[p.orig].name)}</button>` : ''}
 <ul class="group recipes one">${list.map(r => `<li><button type="button" class="open" data-setswap="${esc(key)}:${r.id}"><b>${esc(r.name)}</b><span>${nf(r.n.kcal)} θερμίδες, ${nf(r.n.p)} γρ. πρωτεΐνη, ${r.active_minutes || r.minutes} λεπτά στην κουζίνα</span>${r.eve ? `<span>Θέλει ετοιμασία από το προηγούμενο βράδυ${'ld'.includes(p.uses[0].slot) && [2, 6].includes(p.cook % 7) ? ': ψώνισε μία μέρα πριν' : ''}</span>` : ''}${r.good ? '' : '<span class="off">Βγάζει τη μέρα έξω από τους στόχους</span>'}</button></li>`).join('')}</ul>`;
 }
 async function setSwap(v) {
@@ -649,28 +696,37 @@ async function setSwap(v) {
 }
 
 // ---------- Cooking: one step at a time ----------
-// state/cook: { r: the dish on screen, d: { dish: { key, step, have, n: portions } }, timers: [{ r, s, text, end }], at }. Kept for 12 hours, because a phone may close the page
+// state/cook: { r: the dish on screen, d: { dish: { key, step, far: the furthest step, on: the day it was cooked, have, n: portions } }, timers: [{ r, s, text, end }], at }. Kept for 12 hours, because a phone may close the page
 const cook = () => { const c = S.state.cook; return c?.d?.[c.r]?.n && R[c.r] && Date.now() - c.at < 432e5 ? c : null; };
 const cooking = () => { const { r, d, timers } = S.state.cook || {}; return JSON.stringify([r, d, timers]); }; // to see if it changed elsewhere while its sheet is open
 function setCook(c) { S.state.cook = { ...c, at: Date.now() }; if (S.ready) save('state', 'cook', S.state.cook); }
 const setDish = (r, patch) => { const c = S.state.cook; setCook({ ...c, r, d: { ...c.d, [r]: { ...c.d[r], ...patch } } }); };
 function startCook(r, key) {
-  bell(); const c = cook() || { d: {}, timers: [] };
-  if (!c.d[r]) c.d = { ...c.d, [r]: { key: key || '', step: 0, have: {}, n: want } };
-  setCook({ ...c, r }); showSheet('cook');
+  bell(); const c = cook() || { d: {}, timers: [] }, o = going(r, key);
+  setCook({ r, d: { ...c.d, [r]: o || { key: key || potNow(r), step: 0, have: {}, n: want } }, timers: c.timers.filter(t => o || t.r !== r) }); showSheet('cook');
+}
+// He opened the recipe from the list, which has no day: it is today's cooking of this dish, or an older one that still has a meal to come, or tomorrow's. The first that was not made, and of two on the same day the one that he eats first. One with no meal left goes last: a meal is behind him when it has its ✓, or when the next one comes
+function potNow(id) {
+  const L = F.menu.length, ago = p => mod(todayIdx() - p.cook, L), real = p => ago(p) === L - 1 ? -1 : ago(p); // L - 1: its day is tomorrow
+  const next = p => Math.min(...p.uses.filter(u => u.age > real(p) || u.age === real(p) && !ateOn(today())[u.slot] && turnNow() < { b: 3, l: 5, s: 7, d: 8 }[u.slot]).map(u => u.age * 4 + 'blsd'.indexOf(u.slot))); // the numbers: the place in WATER of the meal after it
+  return Object.values(pots()).filter(p => p.id === id && (!ago(p) || next(p) < Infinity) && !made(p, real(p))).sort((a, b) => (next(a) === Infinity) - (next(b) === Infinity) || ago(a) - ago(b) || next(a) - next(b))[0]?.key || '';
+}
+function markCooked(r) {
+  const { key, on = today() } = S.state.cook.d[r], k = 'cooked-' + on, it = (key || potNow(r)) + ':' + r;
+  if (S.ready) save('state', k, { r: [...(S.state[k]?.r || []).filter(q => q !== it), it] });
 }
 function endCook(r) { // the other dishes and their timers go on
-  const c = S.state.cook, d = { ...c.d }, timers = c.timers.filter(t => t.r !== r); delete d[r]; const left = Object.keys(d)[0];
+  const c = S.state.cook, d = { ...c.d }, timers = c.timers.filter(t => t.r !== r); if (!d[r].on) markCooked(r); delete d[r]; const left = Object.keys(d)[0]; // without a day: left on its last page in the version before this one
   if (left) { setCook({ ...c, r: left, d, timers }); showSheet('cook'); } else { delete S.state.cook; if (S.ready) save('state', 'cook', null); closeSheet(); }
 }
 const short = r => R[r].name.split(/ με | και |,| \(/)[0];
 const timesIn = s => [...s.matchAll(/(\d+)(?:[–-](\d+))? λεπτ(?:ά|ό)(?![α-ωά-ώ])/g)].map(m => ({ min: +m[1], text: m[0] }));
 function cookSheet() {
-  const c = cook(); if (!c) return ''; const r = R[c.r], { key, step: i, have } = c.d[c.r], p = pots()[key], q = p?.id === c.r ? p : null, n = servings(c.r), k = n / r.portions, N = r.steps.length, names = Object.keys(c.d), got = r.ingredients.filter((_, j) => have[j]).length;
-  const list = `<ul class="shop">${r.ingredients.map((x, j) => `<li><label><input type="checkbox" data-have="${j}" ${have[j] ? 'checked' : ''}><span><b>${ingName(x, k)}</b> ${g(x.g * k)}</span></label></li>`).join('')}</ul>`;
-  const plan = q && n % q.uses.length === 0 && mod(q.cook - between(START, refDay()), 14) === 0, where = f => plan ? q.uses.filter(f).sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(refDay(), u.age)) + WHEN[u.slot]).join(', ') : '', cold = u => !chilled(r.keeps_days, u) || r.keeps_days > 5, fridge = where(u => u.age && !cold(u)), frozen = where(cold), rice = where(u => riceOut(r, u)), eatNow = plan && q.uses.find(u => !u.age && !cold(u));
-  const view = i === 0 ? `${howMany('dish', n, mer(n))}<p class="small">${q ? `Το μενού έχει ${mer(q.uses.length)} το άτομο. ` : ''}<span id="got">${got}</span> από ${r.ingredients.length} έτοιμα.</p>${smaller(r, n)}<div class="group">${list}</div>`
-    : i > N ? `<h3>${n > 1 ? `Μοίρασέ το σε ${n} μερίδες` : 'Μία μερίδα'}</h3><div class="group say">${eatNow ? `<p><b>Για σήμερα${WHEN[eatNow.slot]}:</b> μία μερίδα το άτομο.</p>` : ''}${fridge ? `<p><b>Στο ψυγείο:</b> ${fridge}.</p>` : ''}${frozen ? `<p><b>Στην κατάψυξη:</b> ${frozen}.</p>` : ''}${rice ? `<p><b>Το ρύζι</b> για ${rice}: σε δικό του μικρό τάπερ, στην κατάψυξη.</p>` : ''}<p>${keeps(r)}</p></div>`
+  const c = cook(); if (!c) return ''; const r = R[c.r], { key, step: i, have, on, n } = c.d[c.r], N = r.steps.length, p = pots()[key || potNow(c.r)], q = p?.id === c.r ? p : null, k = n / r.portions, names = Object.keys(c.d), got = r.ingredients.filter((_, j) => have[j]).length;
+  const list = `<ul class="shop">${r.ingredients.map((x, j) => `<li><label><input type="checkbox" data-have="${j}" ${have[j] ? 'checked' : ''}><span><b>${ingName(x, k)}</b> <span class="nb">${g(x.g * k)}</span></span></label></li>`).join('')}</ul>`;
+  const at = i > N && on || refDay(), lead = q && mod(q.cook - between(START, at), 14), L = q && lead < 2 ? q.uses.map(u => ({ ...u, age: u.age + lead })) : [], days = f => L.filter(f).sort((a, b) => a.age - b.age).map(u => WD[u.i % 7] + ' ' + dmy(addDays(at, u.age)) + WHEN[u.slot]).join(', '), plan = L.length && n % L.length === 0, where = f => plan ? days(f) : '', bad = days(u => spoilt(r, u)), cold = u => !chilled(r.keeps_days, u) || r.keeps_days > 5, fridge = where(u => u.age && !cold(u)), frozen = where(u => cold(u) && !spoilt(r, u)), rice = where(u => riceOut(r, u) && !spoilt(r, u)), eatNow = plan && at === refDay() && L.find(u => !u.age && !cold(u));
+  const view = i === 0 ? `${bad && !starts(q) ? `<p class="note"><b>Στο μενού είναι για αύριο.</b> Αν το φτιάξεις σήμερα, δεν αντέχει ως: ${bad}. Καλύτερα φτιάξε το αύριο.</p>` : ''}${howMany('dish', n, mer(n))}<p class="small">${q ? `Το μενού έχει ${mer(q.uses.length)} το άτομο. ` : ''}<span id="got">${got}</span> από ${r.ingredients.length} έτοιμα.</p>${smaller(r, n)}<div class="group">${list}</div>`
+    : i > N ? `<h3>${n > 1 ? `Μοίρασέ το σε ${n} μερίδες` : 'Μία μερίδα'}</h3><div class="group say">${eatNow ? `<p><b>Για σήμερα${WHEN[eatNow.slot]}:</b> μία μερίδα το άτομο.</p>` : ''}${fridge ? `<p><b>Στο ψυγείο:</b> ${fridge}.</p>` : ''}${frozen ? `<p><b>Στην κατάψυξη:</b> ${frozen}.</p>` : ''}${bad ? `<p><b>Δεν αντέχει ως:</b> ${bad}. Για τότε φτιάξε κάτι άλλο.</p>` : ''}${rice ? `<p><b>Το ρύζι</b> για ${rice}: σε δικό του μικρό τάπερ, στην κατάψυξη.</p>` : ''}<p>${keeps(r)}</p></div>`
     : `<p class="stp">${esc(amt(r.steps[i - 1], k))}</p>${timesIn(r.steps[i - 1]).map((t, j) => c.timers.some(z => z.r === c.r && z.s === i && z.j === j) ? '' : `<button type="button" class="btn wide" data-timer="${j}">Χρονόμετρο: ${t.text}</button>`).join('')}`;
   return `<header class="band">${names.length > 1 ? seg('dish', c.r, names.map(z => [z, short(z)]), 'Τι μαγειρεύεις') : ''}<p class="day">${esc(r.name)}</p><h2 id="sheetTitle">${i === 0 ? 'Μάζεψε τα υλικά' : i > N ? 'Έτοιμο' : `Βήμα ${i} από ${N}`}</h2><div class="dots" aria-hidden="true">${r.steps.map((_, j) => `<i${j < i ? ' class="y"' : ''}></i>`).join('')}</div></header>
 <div class="pad">${c.timers.map((t, j) => `<div class="tm"><b data-end="${t.end}" data-done="Τέλος"></b><span>${t.r === c.r ? 'Βήμα' : esc(short(t.r)) + ', βήμα'} ${t.s}<small>${t.text}</small></span><button type="button" data-tmore="${j}" aria-label="Ένα λεπτό ακόμη">+1′</button><button type="button" data-tstop="${j}" aria-label="Κλείσε το χρονόμετρο">${TICK}</button></div>`).join('')}${view}
@@ -791,7 +847,7 @@ async function toggleWork() { // «Έγινε σήμερα» in the morning at w
 const sheet = $('#sheet'); let open = null;
 function showSheet(type, a, b) {
   calmExercise(); open = [type, a, b];
-  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet, sleep: sleepSheet, cloud: cloudSheet }[type](a, b)}`; renderCloud();
+  $('.sheet-in').innerHTML = `<button type="button" class="close" aria-label="Κλείσε"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${{ ex: exSheet, rec: recSheet, weigh: weighSheet, recipe: recipeSheet, swap: swapSheet, other: otherSheet, cook: cookSheet, aday: daySheet, fday: foodDaySheet, add: addSheet, sleep: sleepSheet, cloud: cloudSheet, photo: photoSheet }[type](a, b)}`; renderCloud();
   sheet.className = 's-' + type; sheet.open ? $('.close').focus({ preventScroll: true }) : sheet.showModal();
   sheet.scrollTop = 0; const s = $('.strip'), c = $('.strip [aria-current]'); if (c) s.scrollLeft = c.offsetLeft - (s.clientWidth - c.clientWidth) / 2; bar(); toButton();
 }
@@ -843,12 +899,60 @@ async function doCloud(k, b) { // k: what the button b asks. What goes wrong is 
   } finally { b.disabled = false; renderCloud(); }
 }
 
-// ---------- Events ----------
-const tabs = ['programma', 'metriseis', 'diatrofi'];
-const tab = () => tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'programma';
-function route() { for (const t of tabs) $('#' + t).hidden = t !== tab(); for (const a of $$('.tabs a')) a.dataset.tab === tab() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); drawCharts(); scrollTo(0, 0); }
+// ---------- Today: what has its turn, the workout, what comes after it, what was left without ✓ ----------
+const HALF = 30; // an hour has its turn half an hour before it, until half an hour before the next one
+const turnNow = () => { const d = new Date(), n = d.getHours() * 60 + d.getMinutes(); return Math.max(0, WATER.findLastIndex(t => mins(t) - HALF <= n)); };
+function hoursOf(P) { // the 8 hours of today: their rows, and what has no ✓ yet
+  const i = Math.max(0, todayIdx()), m = F.menu[i], a = ateOn(today());
+  return WATER.map((t, w) => {
+    const slot = [...'blsd'].find(q => AT[q] === t && potOf(P, i, q)), all = [
+      ...(slot ? [{ key: slot, on: a[slot], val: potOf(P, i, slot).id, name: SLOT[slot], row: mealRow(P, i, slot, a, today()) }] : []),
+      ...byHour(m).filter(j => xAt(m, j) === t).map(j => ({ key: 'x' + j, on: a['x' + j], val: true, name: F.extras[m.x[j]].name, row: extraRow(m.x[j], j, a) })),
+      { sip: w, on: sips().includes(w), name: 'Νερό', row: waterRow(w) }, ...(t === AT.b ? [{ key: 'cr', on: a.cr, val: true, name: 'Κρεατίνη', row: creatineRow(a) }] : [])];
+    return { t, w, all, left: all.filter(q => !q.on) };
+  });
+}
+const low = s => s[0].toLowerCase() + s.slice(1), listed = L => esc(L.map((q, k) => k ? low(q) : q).join(', '));
+const missed = L => { const w = L.filter(q => 'sip' in q).length; return listed([...L.filter(q => !('sip' in q)).map(q => q.name), ...(w ? [w === 1 ? '1 ποτήρι νερό' : w + ' ποτήρια νερό'] : [])]); };
+const firstOf = h => (h.left.find(q => !('sip' in q)) || h.left[0]).name;
+const cooked = ago => S.state['cooked-' + addDays(today(), -ago)]?.r || []; // what he finished today, or so many days ago: '<the cooking of the menu>:<the dish>'
+const finished = (p, ago) => cooked(ago).includes(p.key + ':' + p.id);
+// Made already, so nothing asks for it again: he finished it, from the day before its own on, or has eaten from it. n: so many days ago was its day, -1 is tomorrow
+const made = (p, n = 0) => Array(n + 2).fill().some((_, k) => finished(p, k)) || p.uses.some(u => u.age <= n && ateOn(addDays(today(), u.age - n))[u.slot] === p.id);
+let drawn = '';
+function renderToday() { // only while it is on the screen: a ✓ is never twice on the page
+  const el = $('#simera'); if (tab() !== 'simera') { if (el) el.innerHTML = drawn = ''; return; }
+  if (!F) { el.innerHTML = drawn = '<header class="band"><div class="wrap"><h1>Σήμερα</h1><p class="lead">Φορτώνω το μενού…</p></div></header>'; return; }
+  const P = pots(), i = Math.max(0, todayIdx()), j = (i + 1) % 14, H = hoursOf(P), k = turnNow(), h = H[k], later = H.slice(k + 1), next = later.find(q => q.left.length), late = H.slice(0, k).filter(q => q.left.length), lost = late.flatMap(q => q.left), noon = new Date().getHours() < 12;
+  const G = gymLogs(), gym = n => kindsOn(addDays(today(), -n), G).includes('gym'), began = unfinished(), d = DAYS.find(q => q.id === began) || curDay(), { n, k: did } = doneOf(d), last = training().last, done = began ? null : last?.date === today() ? DAYS.find(q => q.id === last.day) : gym(0) ? DAYS.find(q => q.id === actsOn(today()).find(z => z.k === 'gym')?.day) || { name: 'Γυμναστήριο' } : null, rests = !began && gym(1) && gym(2);
+  const work = actsOn(today()).some(a => a.k === 'work'), runs = weekDays().filter(q => kindsOn(q, G).includes('cardio')).length;
+  const shop = shopOf(P, null), missing = shop.n < shop.all.length, on = buyOn(shop.date, P), cooks = cooksOf(P, i).filter(p => !made(p)), preps = prepsOf(P, i).filter(p => !made(p)), soak = eveFor(P, j).filter(p => { const o = going(p.id, p.key); return !made(p, -1) && !(o && farthest(o) > 1); }).map(p => R[p.id].name), w = S.measures.filter(m => m.weight).map(m => m.date).at(-1), days = w ? between(w, today()) : 99;
+  const wide = new Set($$('#simera details[open]').map(q => q.dataset.t)), box = (t, b, s, rows) => `<details class="group hour" data-t="${t}"${wide.has(t) ? ' open' : ''}><summary><span><b>${b}</b><span>${s}</span></span></summary><ul class="meals">${rows}</ul></details>`;
+  const line = (attr, b, s) => `<li><button type="button" ${attr}><span><b>${b}</b><span>${s}</span></span>${GO}</button></li>`, list = l => l.filter(Boolean).join('');
+  const tonight = eats(P, i, 'd', today()); // cooked the day before: the dish waits in the fridge and its rice in the freezer
+  const pack = (d, date) => { const { r, bad } = eats(P, d, 'l', date), a = ateOn(date); return linesOf([a.l ? '' : bad ? 'Άλλο μεσημεριανό: αυτό του μενού δεν αντέχει' : r.name + (r.rice ? ', μαζί με το ρύζι' : ''), ...byHour(F.menu[d]).filter(z => !a['x' + z] && ['10:00', AT.l].includes(xAt(F.menu[d], z))).map(z => F.extras[F.menu[d].x[z]].name)].filter(Boolean)); }; // what he takes to work: said in the evening, and again before he leaves. Rice that was cooked apart is in a box of its own
+  const bag = !k && i % 7 < 5 && pack(i, today());
+  const also = S.ready ? list([noon && !S.state['sleep-' + today()] && line('data-sleep=""', 'Ύπνος της νύχτας', 'Πότε κοιμήθηκες και πότε ξύπνησες'), noon && days > 2 && line('data-weigh', 'Ζύγιση', days > 90 ? 'Πριν φας και πιεις' : `Η τελευταία ήταν πριν από ${days} μέρες`), bag && line('data-go="job"', 'Πάρε στη δουλειά', bag), noon && tonight.rice && !tonight.cold && !ateOn(today()).d && line('data-go="menu"', 'Βάλε τώρα στο ψυγείο', 'Το ρύζι για το βραδινό, από την κατάψυξη'), on <= today() && missing && line('data-go="shop"', 'Ψώνια για το μαγείρεμα', `${shop.all.length - shop.n === 1 ? 'Μένει' : 'Μένουν'} ${shop.all.length - shop.n} από ${shop.all.length} υλικά${SHUT[today()] ? '. Σήμερα τα καταστήματα είναι κλειστά' : shop.date === today() ? '' : SHUT[addDays(today(), 1)] ? '. Αύριο τα καταστήματα είναι κλειστά' : '. Το μαγείρεμα ξεκινά από απόψε'}`), cooks.length && line('data-go="cook"', 'Μαγειρεύεις σήμερα', linesOf(cooks.map(p => R[p.id].name))), preps.length && line('data-go="prep"', 'Ετοιμάζεις σήμερα', linesOf(preps.map(p => R[p.id].name)))]) : '';
+  const thaw = thawFor(P, j, addDays(today(), 1));
+  const pans = cooksOf(P, j).filter(p => !made(p, -1)), buy = pans.length && shopOf(P, j), bought = buy && (buy.n === buy.all.length || buyOn(buy.date, P) < buy.date);
+  const tomorrow = k < WATER.length - 1 ? '' : list([thaw.length && line('data-go="menu"', 'Βάλε απόψε στο ψυγείο', linesOf(thaw.map(t => t[0].toUpperCase() + t.slice(1)))), soak.length && line('data-go="eve"', 'Ξεκίνα απόψε', linesOf(soak)), j % 7 < 5 && line('data-go="next"', 'Για τη δουλειά', pack(j, addDays(today(), 1))), on < shop.date && on === addDays(today(), 1) && missing && line('data-go="shop"', 'Ψώνια', SHUT[addDays(today(), 2)] ? 'Μεθαύριο τα καταστήματα είναι κλειστά' : 'Το μαγείρεμα ξεκινά από αύριο το βράδυ'), pans.length && line(`data-go="${bought ? 'pans' : 'shop'}"`, bought ? 'Μαγείρεμα' : 'Ψώνια και μαγείρεμα', linesOf(pans.map(p => R[p.id].name)))]);
+  const html = `<header class="band"><div class="wrap"><p class="lead">${WD[i % 7]} ${dmy(today())}</p><h1>${h.left.length ? `${esc(firstOf(h))} στις ${h.t}` : next ? `Μετά: ${esc(low(firstOf(next)))} στις ${next.t}` : lost.length ? `${lost.length > 1 ? 'Έμειναν' : 'Έμεινε'} ${lost.length} χωρίς ✓` : 'Φαγητό και νερό: έγιναν'}</h1></div></header>
+<section class="wrap cols three today"><div><ul class="group meals"><li class="at">${h.t}</li>${h.all.map(q => q.row).join('')}</ul>${h.left.length > 1 ? `<button type="button" class="main wide" data-hour="${k}">${TICK}Έγιναν και τα ${{ 2: 'δύο', 3: 'τρία', 4: 'τέσσερα' }[h.left.length] || h.left.length}</button>` : ''}
+${late.length ? box('late', 'Χωρίς ✓', missed(lost), late.map(q => `<li class="at">${q.t}</li>${q.left.map(z => z.row).join('')}`).join('')) : ''}</div>
+<div><h2>Προπόνηση</h2><ul class="group"><li class="meal gym"><span class="pl ${done ? done.id || '' : d.id}" style="--f:${done ? 1 : did / n}" aria-hidden="true"><i></i></span><div class="open"><b>${done ? esc(done.name) : rests ? 'Ξεκούραση σήμερα' : esc(d.name)}</b><span>${done ? 'Έγινε σήμερα' : began ? `${did} από ${n} σετ` : rests ? 'Επόμενη: ' + esc(d.name) : `${d.list.length} ασκήσεις, ${n} σετ`}</span></div>${done ? `<span class="tick on">${TICK}</span>` : `<button type="button" class="${began ? 'main' : 'btn'}" data-go="train">${began ? 'Συνέχισε' : 'Ξεκίνα'}</button>`}</li>
+${i % 7 < 5 ? `<li class="meal"><button type="button" class="tick" data-workdone aria-pressed="${work}" aria-label="Έγινε: κορμός στη δουλειά">${TICK}</button><button type="button" class="open" data-go="work"><b>Κορμός στη δουλειά</b><span>Χωρίς βάρη</span></button></li>` : ''}
+<li class="meal"><button type="button" class="tick plus" data-go="cardio" aria-label="Πρόσθεσε αερόβιο"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button><button type="button" class="open" data-go="cardio"><b>Αερόβιο</b><span>${runs} από 4 αυτή την εβδομάδα</span></button></li></ul>
+${also ? `<h2>Και σήμερα</h2><ul class="group recs">${also}</ul>` : ''}${tomorrow ? `<h2>Για αύριο</h2><ul class="group recs">${tomorrow}</ul>` : ''}</div>
+<div>${later.length ? `<h2>Μετά</h2>${later.slice(0, 2).map(q => box(q.t, q.t, q.left.length ? listed(q.left.map(z => z.name)) : 'Έγιναν', q.all.map(z => z.row).join(''))).join('')}` : ''}<button type="button" class="btn wide" data-go="menu">Όλη η μέρα</button></div></section>`;
+  if (html !== drawn) el.innerHTML = drawn = html; // a tap is lost when what is under the finger is drawn again
+}
+
+setInterval(() => { if (!document.hidden && tab() === 'simera' && !open) newDay() || renderToday(); }, 3e4); // the phone stays open in front of him: the next hour comes by itself
+const tabs = ['simera', 'programma', 'metriseis', 'diatrofi'].filter(t => $('#' + t)); // in the moment of an update the page is still the one before, without the new tab
+const tab = () => tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : tabs[0];
+function route() { for (const t of tabs) $('#' + t).hidden = t !== tab(); for (const a of $$('.tabs a')) a.dataset.tab === tab() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (tab() === 'simera' && day !== null) { day = null; renderFood(); } renderToday(); drawCharts(); scrollTo(0, 0); }
 addEventListener('hashchange', route); addEventListener('popstate', () => { if (sheet.open) closeSheet(); }); // the tap on a reminder finds the page open, with a sheet on top
-const keep = fn => { const a = document.activeElement, id = a?.id, sel = a && [...(a.attributes || [])].find(q => q.name.startsWith('data-')); const y = scrollY; fn(); const q = id ? document.getElementById(id) : sel && document.querySelector(`[${sel.name}="${CSS.escape(sel.value)}"]`); if (q && q !== document.activeElement && !sheet.open) q.focus({ preventScroll: true }); scrollTo(0, y); };
+const keep = fn => { const a = document.activeElement, id = a?.id, sel = a && [...(a.attributes || [])].find(q => q.name.startsWith('data-')); const y = scrollY; fn(); renderToday(); const q = id ? document.getElementById(id) : sel && document.querySelector(`[${sel.name}="${CSS.escape(sel.value)}"]`); if (q && q !== document.activeElement && !sheet.open) q.focus({ preventScroll: true }); scrollTo(0, y); };
 function renderAll() { keep(() => { renderTrain(); renderMeasure(); if (document.activeElement?.id !== 'find') renderFood(); }); renderLog(); if (open?.[0] === 'fday' || (open?.[0] === 'aday' && !open[2])) again(); bar(); renderCloud(); } // a day of the Archive: its buttons are for what it shows
 function bump(v) { // the − and + beside a number
   const [id, dir] = v.split(':'), el = $('#' + id), e = EX[$('#log')?.dataset.ex], step = id === 'w' ? .1 : id === 'kg' ? e.hand ? 1 : 2.5 : e.unit === 's' ? 5 : 1;
@@ -886,6 +990,10 @@ document.addEventListener('click', async e => {
   if (d.where) return pickWhere(b);
   if (d.actdel) return delAct(d.actdel);
   if (d.daynote) { showSheet('aday', d.daynote, 'note'); return $('#dayNote').focus(); }
+  if (d.hour) { const h = hoursOf(pots())[d.hour], a = Object.fromEntries(h.left.filter(q => q.key).map(q => [q.key, q.val])), s = h.left.find(q => 'sip' in q); if (Object.keys(a).length) save('state', 'ate-' + today(), { ...ateOn(today()), ...a }); if (s) save('state', 'water-' + today(), { s: [...sips(), s.sip].sort((x, y) => x - y) }); return renderAll(); }
+  if (d.go === 'cardio') { showSheet('add', today()); return pickKind($('[data-akind=cardio]')); }
+  if (d.go === 'train' || d.go === 'work') { trainView = d.go === 'work' ? 'work' : 'day'; if (d.go === 'train') pickedDay = unfinished() || pickedDay; renderTrain(); location.hash = 'programma'; return; }
+  if (d.go) { foodView = d.go === 'shop' ? 'shop' : 'menu'; shopSel = null; day = ['next', 'eve', 'pans'].includes(d.go) ? todayIdx() + 1 : null; renderFood(); location.hash = 'diatrofi'; if (['cook', 'prep', 'pans'].includes(d.go)) setTimeout(() => $(d.go === 'prep' ? '.cooking .preps' : '.cooking')?.scrollIntoView(), 60); return; }
   if ('workdone' in d) return toggleWork();
   if (d.dietmark) return setMark(d.dietmark, followed(d.dietmark) ? 'n' : 'y');
   if (d.dietauto) return setMark(d.dietauto, null);
@@ -908,16 +1016,20 @@ document.addEventListener('click', async e => {
   if (d.recipe) return showSheet('recipe', d.recipe, d.pot);
   if (d.swap) return showSheet('swap', d.swap);
   if ('setswap' in d) return setSwap(d.setswap);
+  if (b.closest('[data-t=late]')) { const t = today(), w = +d.water; toast('Το σημείωσα.', () => { d.eat ? save('state', 'ate-' + t, { ...ateOn(t), [d.eat]: false }) : save('state', 'water-' + t, { s: (S.state['water-' + t]?.s || []).filter(x => x !== w) }); renderAll(); }); }
   if (d.eat) return setAte({ [d.eat]: !ateOn(dateOf(dayNow()))[d.eat] && (potOf(pots(), dayNow(), d.eat)?.id || true) });
   if ('water' in d) { const w = +d.water, s = sips(), saved = save('state', 'water-' + today(), { s: s.includes(w) ? s.filter(x => x !== w) : [...s, w].sort((x, y) => x - y) }); keep(renderFood); return saved; }
-  if ('other' in d) return showSheet('other');
+  if ('other' in d) return showSheet('other', dateOf(dayNow())); // the day that he has in front of him, also if he finishes after midnight
   if (d.otheradd) { const [t, v] = d.otheradd.split(':'); return addOther(t, +v); }
   if (d.otherdel) return setAte({ other: ateOn(dateOf(dayNow())).other.filter((_, k) => k !== +d.otherdel) });
   // cooking
   if (d.cookstart) return startCook(d.cookstart, d.pot);
   if (d.n) { const [what, dir] = d.n.split(':'); if (what === 'dish') return setServings(+dir); const { date, done, ppl } = shopOf(pots()), saved = save('state', 'shop-' + date, { done, n: Math.min(9, ppl + +dir) }); keep(renderFood); return saved; }
   if (d.dish) { setCook({ ...cook(), r: d.dish }); return showSheet('cook'); }
-  if (d.step) { setDish(cook().r, { step: +d.step }); return showSheet('cook'); }
+  if (d.step) {
+    const c = cook(), o = c.d[c.r], n = +d.step, N = R[c.r].steps.length; setDish(c.r, { step: n, far: Math.max(farthest(o), n), key: o.key || potNow(c.r), ...(n > N / 2 && !o.on && { on: today() }) }); // the day it was cooked: when he first passes the middle
+    if (n > N) markCooked(c.r); return showSheet('cook');
+  }
   if (d.timer) { bell(); const c = cook(), s = c.d[c.r].step, t = timesIn(R[c.r].steps[s - 1])[d.timer]; setCook({ ...c, timers: [...c.timers, { r: c.r, s, j: +d.timer, text: t.text, end: Date.now() + t.min * 6e4 }] }); return sameCook(); }
   if (d.tmore) { const c = cook(); setCook({ ...c, timers: c.timers.map((t, j) => j === +d.tmore ? { ...t, end: Math.max(t.end, Date.now()) + 6e4 } : t) }); return sameCook(); }
   if (d.tstop) { const c = cook(); setCook({ ...c, timers: c.timers.filter((_, j) => j !== +d.tstop) }); return sameCook(); }
@@ -934,6 +1046,7 @@ document.addEventListener('click', async e => {
     phone.kept(); return keep(renderMeasure);
   }
   if (b.id === 'restore') return $('#restoreFile').click();
+  if (d.photo) return showSheet('photo', d.photo);
   if (b.id === 'copyList') {
     try { await navigator.clipboard.writeText(shopOf(pots()).list.map(a => a.name + '\n' + a.items.map(q => `- ${q.n} ${q.q}: ${q.buy[0]}${q.buy[1] ? ` (αν λείπει: ${q.buy[1]})` : ''}`).join('\n')).join('\n\n') + `\n\nΑν δεν έχεις στο σπίτι: ${HOME}.`); toast('Αντιγράφηκε.'); } catch { toast('Ο browser δεν άφησε την αντιγραφή.'); }
   }
@@ -957,8 +1070,8 @@ const ro = new ResizeObserver(() => requestAnimationFrame(() => drawCharts())); 
 // ---------- Start ----------
 async function start(back) {
   renderAll(); route(); connect(); if (cloud) { cloud.onchange = renderCloud; renderCloud(); } if (push) push.onchange = () => { if (F && document.activeElement?.id !== 'find') keep(renderFood); };
-  try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); renderFood(); bar(); }
-  catch { $('#diatrofi').innerHTML = '<header class="band"><div class="wrap"><h1>Διατροφή</h1><p class="lead">Δεν φόρτωσε το μενού. Άνοιξε ξανά τη σελίδα.</p></div></header>'; }
+  try { F = await (await fetch('data/food.json')).json(); R = Object.fromEntries(F.recipes.map(r => [r.id, r])); keep(renderFood); bar(); }
+  catch { for (const [q, t] of [['simera', 'Σήμερα'], ['diatrofi', 'Διατροφή']]) if ($('#' + q)) $('#' + q).innerHTML = `<header class="band"><div class="wrap"><h1>${t}</h1><p class="lead">Δεν φόρτωσε το μενού. Άνοιξε ξανά τη σελίδα.</p></div></header>`; }
   if (back?.open) { try { showSheet(...back.open); for (const [id, v] of back.vals || []) { const q = document.getElementById(id); if (q) { q.value = v; q.dispatchEvent(new Event('input', { bubbles: true })); } } } catch { /* the entry is gone */ } }
 }
 const hot = window.claude?.hot;

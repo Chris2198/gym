@@ -48,6 +48,7 @@ const EX = {
   balance: { name: 'Ισορροπία στο ένα πόδι', en: 'Single-leg balance', muscles: 'Αστράγαλος, γοφός, κορμός', unit: 's', body: 1, video: 'nLHy38nxMmY', sec: 15,
     steps: ['Στάσου δίπλα σε τοίχο ή σε κάτι σταθερό.', 'Σήκωσε το ένα πόδι λίγο από το πάτωμα.', 'Κράτα τη λεκάνη ίσια και κοίτα ένα σταθερό σημείο.', 'Όταν γίνει εύκολο, γύρνα αργά το κεφάλι δεξιά και αριστερά.'],
     wrong: ['Το γόνατο κλειδώνει τελείως.', 'Κρατιέσαι συνέχεια από τον τοίχο.'] },
+  // not in the programme since 1/1/2027: it stays for the sets already written
   pallof: { name: 'Pallof press', en: 'Pallof press', muscles: 'Κορμός: αντιστέκεται στη στροφή', video: 'tvzoG7Ua05Y', sec: 11, photo: 'cable',
     steps: ['Βάλε την τροχαλία στο ύψος του στήθους και στάσου με το πλάι προς αυτήν.', 'Κράτα τη λαβή στο στήθος με τα δύο χέρια, το ένα πάνω στο άλλο.', 'Τέντωσε τα χέρια μπροστά, χωρίς να αφήσεις το σώμα να στρίψει.', 'Κράτα 2 δευτερόλεπτα και φέρε τα χέρια πίσω στο στήθος. Μετά κάνε την άλλη πλευρά.'],
     wrong: ['Στρίβει ο κορμός προς την τροχαλία: βάλε λιγότερα κιλά.', 'Κρατάς την αναπνοή σου.'] },
@@ -132,16 +133,16 @@ const EX = {
 // [exercise, sets, lo, hi, extra]; pair: 1 = a super set with the next one
 const DAYS = [
   { id: 'A1', name: 'Πάνω 1', focus: 'Στήθος, πλάτη, ώμοι, χέρια', list: [['bench', 3, 8, 12, { kg: 60, pair: 1 }], ['row', 3, 8, 12], ['lateral', 3, 12, 15, { pair: 1 }], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15, { pair: 1 }], ['rear', 2, 12, 15], ['curl', 2, 10, 15, { pair: 1 }], ['pushdown', 2, 10, 15]] },
-  { id: 'K1', name: 'Κάτω 1', focus: 'Πόδια, γλουτοί, κορμός', list: [['squat', 3, 8, 12, { kg: 60 }], ['stcalf', 3, 10, 15, { pair: 1 }], ['thrust', 3, 8, 12], ['legcurl', 3, 10, 15, { pair: 1 }], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }], ['balance', 2, 30, 30, { side: 'κάθε πόδι' }]] },
+  { id: 'K1', name: 'Κάτω 1', focus: 'Πόδια, γλουτοί, κορμός', list: [['squat', 3, 8, 12, { kg: 60 }], ['stcalf', 3, 10, 15, { pair: 1 }], ['thrust', 3, 8, 12], ['legcurl', 3, 10, 15, { pair: 1 }], ['birddog', 2, 6, 8, { side: 'κάθε πλευρά' }], ['balance', 2, 30, 30, { side: 'κάθε πόδι' }]] },
   { id: 'A2', name: 'Πάνω 2', focus: 'Πάνω στήθος, πλάτη, ώμοι, χέρια', list: [['incline', 3, 8, 12, { pair: 1 }], ['midrow', 3, 8, 12], ['lateral', 3, 12, 15, { pair: 1 }], ['pulldown', 3, 8, 12], ['fly', 3, 10, 15, { pair: 1 }], ['rear', 2, 12, 15], ['curl', 2, 10, 15, { pair: 1 }], ['pushdown', 2, 10, 15]] },
-  { id: 'K2', name: 'Κάτω 2', focus: 'Κάθε πόδι χωριστά, γλουτοί, κορμός', list: [['bulgarian', 3, 8, 12, { kg: 15, side: 'κάθε πόδι' }], ['legpress', 3, 10, 15], ['legcurl', 3, 10, 15, { pair: 1 }], ['pallof', 2, 10, 12, { side: 'κάθε πλευρά' }], ['adduct', 2, 12, 15, { pair: 1 }], ['abduct', 2, 12, 15], ['stcalf', 3, 10, 15]] }
+  { id: 'K2', name: 'Κάτω 2', focus: 'Κάθε πόδι χωριστά, γλουτοί, κορμός', list: [['bulgarian', 3, 8, 12, { kg: 15, side: 'κάθε πόδι' }], ['legpress', 3, 10, 15], ['legcurl', 3, 10, 15, { pair: 1 }], ['birddog', 2, 6, 8, { side: 'κάθε πλευρά' }], ['adduct', 2, 12, 15, { pair: 1 }], ['abduct', 2, 12, 15], ['stcalf', 3, 10, 15]] }
 ];
 
 // When a machine is taken: other exercises for the same muscle. [exercise, sets, lo, hi, extra]; the numbers are missing when they stay the same
 const ALT = {
   bench: [['dbpress'], ['incline']], incline: [['dbpress'], ['bench']], row: [['midrow'], ['dbrow', 3, 8, 12, { side: 'κάθε χέρι' }]], midrow: [['row'], ['dbrow', 3, 8, 12, { side: 'κάθε χέρι' }]],
   pulldown: [['dbrow', 3, 8, 12, { side: 'κάθε χέρι' }]], fly: [['cablefly']], rear: [['facepull']], lateral: [['cablelat', 3, 12, 15, { side: 'κάθε χέρι' }]], curl: [['dbcurl']], pushdown: [['overhead']],
-  squat: [['legpress']], thrust: [['bridge1', 3, 10, 15, { side: 'κάθε πόδι' }]], legcurl: [['lyingcurl'], ['ballcurl']], stcalf: [['calf']], pallof: [['birddog', 2, 6, 6, { side: 'κάθε πλευρά' }], ['heeltap', 2, 8, 8, { side: 'κάθε πόδι' }]],
+  squat: [['legpress']], thrust: [['bridge1', 3, 10, 15, { side: 'κάθε πόδι' }]], legcurl: [['lyingcurl'], ['ballcurl']], stcalf: [['calf']], birddog: [['heeltap', 2, 8, 8, { side: 'κάθε πόδι' }]],
   bulgarian: [['lunge', 3, 8, 12, { side: 'κάθε πόδι' }]], legpress: [['squat']], adduct: [['ballsqueeze', 2, 10, 10]], abduct: [['sideleg', 2, 12, 15, { side: 'κάθε πόδι' }]]
 };
 

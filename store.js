@@ -174,7 +174,7 @@ async function remind() { // one message at a time, like the copy. What fails is
 async function schedule(items = [...plan, ...trial]) {
   // Closed in the settings of the iPhone, the address stays, and counts again the moment he opens them there. So the server hears what he does meanwhile too
   const sub = await window.pushManager.getSubscription() || Notification.permission === 'granted' && await subscribe(); if (!sub) return;
-  const K = await keys(code()), theirs = sub.getKey('p256dh'), auth = sub.getKey('auth'), now = Date.now(), navigate = location.href.split('#')[0] + '#diatrofi';
+  const K = await keys(code()), theirs = sub.getKey('p256dh'), auth = sub.getKey('auth'), now = Date.now(), navigate = location.href.split('#')[0] + '#simera';
   const all = await Promise.all(items.filter(q => q.at > now).map(async q => { const text = JSON.stringify({ web_push: 8030, notification: { title: q.title, body: q.body, tag: String(q.at), navigate } }); return { ...q, text, id: (await K.name([sub.endpoint, b64(theirs), q.at, text].join())).slice(0, 16) }; })), list = all.map(q => q.id);
   // The name of a reminder comes from all of it, and from the address: what changed has another name. The server answers which ones it has no text for
   const send = async need => { const rev = Math.max(Date.now(), (bell().rev || 0) + 1); ring({ rev }); return post({ token: K.token, to: sub.endpoint, rev, list, put: await Promise.all(all.filter(q => need.includes(q.id)).map(async q => [q.id, q.at, q.until, await seal(theirs, auth, q.text)])) }, code(), 'push'); };
